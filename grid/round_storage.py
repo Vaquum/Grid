@@ -27,7 +27,7 @@ RETAINED = "round_data.grid.jsonl.gz"
 DESCRIPTOR = ".grid-retained.json"
 MEMBER_LIMIT = 512 * 1024 * 1024
 MARKET_LIMIT = 128 * 1024 * 1024
-RETENTION_VERSIONS = frozenset(("5.29.0", "5.30.2"))
+RETENTION_VERSIONS = frozenset(("5.29.0", "5.30.2", "6.0.1"))
 Json = dict[str, Any]
 
 

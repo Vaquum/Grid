@@ -92,6 +92,9 @@ def verify_release(client: Client, project: Path, text: str) -> None:
         assert outputs(runs[0]) == outputs(runs[1]), field
         assert len({json.dumps(r["preds"]) for r in runs[0]}) == 2, field
 
+    # Limen 6.0 refuses a declared parameter that nothing consumes.
+    text = text.replace("      entry: enter", (
+        "        recency_n: '{hold_bars}'\n      entry: enter"))
     full_dir, full, _ = run("recording_full", text)
     lean_text = set_values(text, {"uel.recording.predictions": False})
     lean_dir, lean, lean_id = run("recording_lean", lean_text)
@@ -99,8 +102,8 @@ def verify_release(client: Client, project: Path, text: str) -> None:
     assert metadata["recording"] == {
         "predictions": False, "alignment": True,
         "trade_ledger": True, "fold_details": True}, metadata
-    assert "recording" not in json.loads(
-        (full_dir / "metadata.json").read_text())
+    assert json.loads((full_dir / "metadata.json").read_text())[
+        "recording"] == dict.fromkeys(metadata["recording"], True)
     with (lean_dir.parent / "manifests/s1.yaml").open() as stream:
         assert "predictions: false" in stream.read()
     for before, after in zip(full, lean, strict=True):
@@ -171,7 +174,7 @@ def verify_release(client: Client, project: Path, text: str) -> None:
     lines = RoundLines()
     assert [record_digest(lines.get(str(exported), r["round_id"]))
             for r in lean] == [record_digest(r) for r in lean]
-    print(json.dumps({"limenRelease": "5.30.2", "temporalParity": "exact",
+    print(json.dumps({"limenRelease": "6.0.1", "temporalParity": "exact",
                       "recordingExecutionParity": "exact",
                       "lighterRetentionExport": "exact, predictions absent",
                       "lighterResume": "rejected without artifact changes"}))
