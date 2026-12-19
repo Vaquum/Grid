@@ -289,6 +289,33 @@ class ProjectRuns(unittest.TestCase):
                          provenance={"sourceSeeds": [1, 2]})
         self.assertEqual(self.p.runs(), [])
 
+    def test_legacy_launch_writes_every_recording_group(self) -> None:
+        self.p.version = "6.0.1"
+        text = set_values(manifest_text(),
+                          {"uel.recording.predictions": False})
+        self.p.create("legacy", text=text)
+        rid = self.p.start("legacy", 2, 1, True, True)
+        with open(os.path.join(self.root, rid, "manifests", "s1.yaml")) \
+                as stream:
+            launched = stream.read()
+        self.assertEqual(get_value(launched, "uel.recording.predictions"),
+                         "false")
+        for key in ("alignment", "trade_ledger", "fold_details"):
+            self.assertEqual(get_value(launched, "uel.recording." + key),
+                             "true")
+        run = self.run_of(rid)
+        self.assertEqual(run["recordingPolicy"]["recording"], {
+            "predictions": False, "alignment": True, "trade_ledger": True,
+            "fold_details": True})
+        wait(lambda: self.run_of(rid)["state"] == "finished")
+        self.p.version = "5.20.0"
+        self.p.create("old", text=manifest_text())
+        rid = self.p.start("old", 2, 1, True, True)
+        with open(os.path.join(self.root, rid, "manifests", "s1.yaml")) \
+                as stream:
+            self.assertIsNone(get_value(stream.read(), "uel.recording"))
+        wait(lambda: self.run_of(rid)["state"] == "finished")
+
     def test_legacy_inline_recording_policy_is_never_guessed(self) -> None:
         text = manifest_text().replace("uel:\n", "uel:\n  recording: "
                                        "{predictions: false}\n")
