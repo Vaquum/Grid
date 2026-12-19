@@ -21,7 +21,9 @@ from grid.follow import FileFollower, _GzipLines
 from grid.round_storage import (
     COMPACT,
     FORMAT,
+    FORMAT_V2,
     PLAIN,
+    SIGNALS,
     frames,
     read_local,
     restore,
@@ -31,9 +33,19 @@ from grid.round_storage import (
 FIXTURE = Path(__file__).parents[1] / "fixtures/limen_run"
 
 
-def compress(directory: Path) -> list[dict]:
+def blob(folder: Path, value: object) -> str:
+    """Limen's content-addressed payload: its digest names the file."""
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                     allow_nan=False).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    folder.mkdir(exist_ok=True)
+    (folder / (digest + ".json.gz")).write_bytes(gzip.compress(raw))
+    return digest
+
+
+def compress(directory: Path, storage: str = FORMAT) -> list[dict]:
     metadata = json.loads((directory / "metadata.json").read_text())
-    metadata["round_storage"] = FORMAT
+    metadata["round_storage"] = storage
     (directory / "metadata.json").write_text(json.dumps(metadata))
     records = [json.loads(line) for line in
                (directory / PLAIN).read_text().splitlines()]
@@ -41,6 +53,13 @@ def compress(directory: Path) -> list[dict]:
     with (directory / COMPACT).open("wb") as out:
         for record in records:
             wire = dict(record)
+            for field in ("preds", "probs"):
+                if storage == FORMAT_V2 and \
+                        isinstance(wire.get(field), list):
+                    count = len(wire[field])
+                    wire[field + "_ref"] = {"sha256": blob(
+                        directory / SIGNALS, wire.pop(field)),
+                        "count": count}
             if wire.get("market") is not None:
                 raw = json.dumps(wire.pop("market"), sort_keys=True,
                                  separators=(",", ":")).encode()
@@ -64,6 +83,55 @@ class Storage(unittest.TestCase):
             with self.subTest(names=names, meta=meta), \
                     self.assertRaises(ValueError):
                 round_name(names, meta)
+
+    def test_v2_metadata_and_signal_folder(self) -> None:
+        self.assertEqual(round_name([COMPACT, SIGNALS],
+                                    {"round_storage": FORMAT_V2}), COMPACT)
+        for meta in ({}, {"round_storage": FORMAT}):
+            with self.subTest(meta=meta), \
+                    self.assertRaisesRegex(ValueError, "conflicts"):
+                round_name([COMPACT, SIGNALS], meta)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            round_name([PLAIN], {"round_storage": FORMAT_V2})
+
+    def test_v2_signals_hydrate_and_fail_loudly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            preds = blob(root / SIGNALS, [1, 0, None])
+            probs = blob(root / SIGNALS, [0.75, 0.25, None])
+
+            def read(name: str) -> bytes:
+                return read_local(tmp, name)
+
+            record = {"round_id": "a",
+                      "preds_ref": {"sha256": preds, "count": 3},
+                      "probs_ref": {"sha256": probs, "count": 3},
+                      "execution": {"pos": [1, 0, 0]}}
+            self.assertEqual(restore(record, read), {
+                "round_id": "a", "preds": [1, 0, None],
+                "probs": [0.75, 0.25, None],
+                "execution": {"pos": [1, 0, 0]}})
+            short = blob(root / SIGNALS, [1, 0])
+            bad = [
+                ({"preds_ref": {"sha256": preds, "count": 2}}, "count"),
+                ({"preds_ref": {"sha256": preds}}, "reference"),
+                ({"preds_ref": {"sha256": preds, "count": 3},
+                  "preds": [1, 0, None]}, "reference"),
+                ({"preds_ref": {"sha256": "0" * 64, "count": 3}},
+                 "No such file"),
+                ({"preds_ref": {"sha256": short, "count": 2},
+                  "probs_ref": {"sha256": probs, "count": 3}}, "differ"),
+                ({"preds_ref": {"sha256": short, "count": 2},
+                  "execution": {"pos": [1, 0, 0]}}, "differ")]
+            for wire, message in bad:
+                with self.subTest(wire=wire), \
+                        self.assertRaisesRegex((ValueError, OSError),
+                                               message):
+                    restore(wire, read)
+            (root / SIGNALS / (preds + ".json.gz")).write_bytes(
+                gzip.compress(b"[1,1,null]"))
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                restore({"preds_ref": {"sha256": preds, "count": 3}}, read)
 
     def test_members_wait_for_trailer_and_keep_wire_history(self) -> None:
         seen = []
@@ -94,15 +162,20 @@ class Storage(unittest.TestCase):
                         compact=True, tail=False))
 
     def test_pack_cohort_and_training_export_match_legacy(self) -> None:
-        for fixture in (FIXTURE, FIXTURE.parent / "limen_rule"):
-            with self.subTest(fixture=fixture.name), \
+        for fixture, storage in ((FIXTURE, FORMAT),
+                                 (FIXTURE.parent / "limen_rule", FORMAT),
+                                 (FIXTURE.parent / "limen_rule",
+                                  FORMAT_V2)):
+            with self.subTest(fixture=fixture.name, storage=storage), \
                     tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 source = root / 'run'
                 shutil.copytree(fixture, source)
                 legacy = root / 'legacy.json'
                 main(['pack', '--limen', str(source), '--out', str(legacy)])
-                records = compress(source)
+                records = compress(source, storage)
+                self.assertEqual(storage == FORMAT_V2,
+                                 (source / SIGNALS).is_dir())
                 compact = root / 'compact.json'
                 main(['pack', '--limen', str(source), '--out', str(compact)])
                 old = json.loads(legacy.read_text())['runs'][0]

@@ -43,8 +43,10 @@ from grid.retention import (
 from grid.round_storage import (
     COMPACT,
     DESCRIPTOR,
+    FORMAT_V2,
     PLAIN,
     RETAINED,
+    SIGNALS,
     frames,
     read_local,
     restore,
@@ -651,6 +653,54 @@ class Retention(unittest.TestCase):
                 run, root / "shared.sqlite3", sealed=True, prune=True
             )
             self.assertEqual(again["id"], desc["id"])
+
+    def test_v2_signal_blobs_are_retained_pruned_and_restored(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "run"
+            shutil.copytree(FIXTURES / "limen_rule", run)
+            records = compress(run, FORMAT_V2)
+            signals = sorted(p.name for p in (run / SIGNALS).iterdir())
+            self.assertTrue(signals)
+            expected = science(run, root / "before.json")
+            desc = compact(
+                run, root / "shared.sqlite3", sealed=True, prune=True
+            )
+            self.assertEqual(
+                sorted(n for n in desc["markets"] if n.startswith(SIGNALS)),
+                [SIGNALS + "/" + n for n in signals],
+            )
+            self.assertFalse((run / SIGNALS).exists())
+            self.assertEqual(expected, science(run, root / "after.json"))
+            self.assertTrue(verify(run)["exact"])
+            reader = Reader(run)
+            try:
+                for record in records:
+                    self.assertEqual(
+                        encoded(reader.get(record["round_id"])),
+                        encoded(record),
+                    )
+            finally:
+                reader.close()
+            exported = root / "export"
+            materialize(run, exported)
+            self.assertEqual(
+                sorted(p.name for p in (exported / SIGNALS).iterdir()),
+                signals,
+            )
+            lines = RoundLines()
+            for record in records:
+                self.assertEqual(
+                    encoded(lines.get(str(exported), record["round_id"])),
+                    encoded(record),
+                )
+            materialize_in_place(run)
+            self.assertEqual(
+                sorted(p.name for p in (run / SIGNALS).iterdir()), signals
+            )
+            self.assertEqual(expected, science(run, root / "native.json"))
 
     def test_changed_sources_and_interrupted_publication_keep_originals(
         self,
