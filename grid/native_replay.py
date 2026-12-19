@@ -164,10 +164,32 @@ class Native:
             preparation: Any = importlib.import_module(
                 "limen.experiment._factorized_prep"
             )
+            admission: Any = importlib.import_module(
+                "limen.experiment._factorized_admission"
+            )
             domain = declaration["sfd"]["params"]
             try:
                 axes = factorize._axes(manifest, domain)
-                factorize._check_manifest(manifest, domain, axes)
+                # Limen 6.0 admits a factorized manifest inside
+                # FactorizedRounds; these are its checks, in its order.
+                fields = cast(Json, vars(manifest))
+                for name in axes:
+                    if name in factorize._RESERVED or any(
+                        factorize._references(value, name)
+                        for attr, value in fields.items()
+                        if attr not in ("backtest_config",
+                                        "architecture_function",
+                                        "data_source_config")
+                    ) or (
+                        manifest.data_source_config is not None
+                        and factorize._references(
+                            manifest.data_source_config.params, name)
+                    ):
+                        raise ValueError("backtest parameter %s affects "
+                                         "signal generation" % name)
+                admission.validate_domain(manifest, domain, axes)
+                if not preparation.supports_preparation(manifest):
+                    raise ValueError("unsupported ML preparation")
                 fitted: Any = preparation.FittedPreparation(
                     manifest, domain, axes, factorize._references
                 )
