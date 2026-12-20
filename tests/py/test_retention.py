@@ -697,7 +697,7 @@ class Retention(unittest.TestCase):
                 return wire
 
             with patch("grid.retention.externalize_signals", stray), \
-                    self.assertRaisesRegex(ValueError, "signal blobs differ"):
+                    self.assertRaisesRegex(ValueError, "missing a signal"):
                 materialize(run, root / "stray")
             exported = root / "export"
             materialize(run, exported)

@@ -931,7 +931,7 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
             _, _, raw = reader.evidence.get(key)
             path.write_bytes(raw)
         if signals - set(cast(Json, reader.desc.get("markets") or {})):
-            raise ValueError("Retained signal blobs differ from the rounds")
+            raise ValueError("Retained archive is missing a signal blob")
         with (
             gzip.open(root / CSV, "rb") as stream,
             (stage / "results.csv").open("wb") as out,
