@@ -112,8 +112,10 @@ class Storage(unittest.TestCase):
                 "probs": [0.75, 0.25, None],
                 "execution": {"pos": [1, 0, 0]}})
             short = blob(root / SIGNALS, [1, 0])
+            words = blob(root / SIGNALS, ["1", "0", "1"])
             bad = [
                 ({"preds_ref": {"sha256": preds, "count": 2}}, "count"),
+                ({"preds_ref": {"sha256": words, "count": 3}}, "payload"),
                 ({"preds_ref": {"sha256": preds}}, "reference"),
                 ({"preds_ref": {"sha256": preds, "count": 3},
                   "preds": [1, 0, None]}, "reference"),

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from grid.__main__ import Wiring, main
@@ -691,6 +692,13 @@ class Retention(unittest.TestCase):
                     )
             finally:
                 reader.close()
+            def stray(wire: dict, write: Any) -> dict:
+                write(SIGNALS + "/" + "0" * 64 + ".json.gz", b"[]")
+                return wire
+
+            with patch("grid.retention.externalize_signals", stray), \
+                    self.assertRaisesRegex(ValueError, "signal blobs differ"):
+                materialize(run, root / "stray")
             exported = root / "export"
             materialize(run, exported)
             with gzip.open(exported / COMPACT, "rb") as stream:

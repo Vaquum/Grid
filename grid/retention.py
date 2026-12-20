@@ -532,7 +532,7 @@ def _prune(directory: Path, desc: Json) -> None:
             path = directory / name
             if path.parent not in [directory / b for b in BLOBS] or \
                     not path.name.endswith(".json.gz"):
-                raise ValueError("Invalid retained market location")
+                raise ValueError("Invalid retained blob location")
             _, _, raw = evidence.get(key)
             if (
                 path.exists()
@@ -877,13 +877,10 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
         v2 = name == COMPACT and json.loads(
             (root / "metadata.json").read_bytes()
         ).get("round_storage") == FORMAT_V2
+        signals: set[str] = set()
 
         def write_signal(path: str, payload: bytes) -> None:
-            blob = stage / path
-            blob.parent.mkdir(exist_ok=True)
-            if not blob.exists():
-                blob.write_bytes(
-                    gzip.compress(payload, compresslevel=1, mtime=0))
+            signals.add(path)
         with (stage / name).open("wb") as out:
             for entry in reader.entries():
                 node = cast(Json, entry["grid"])
@@ -929,10 +926,12 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
             path = stage / name
             if path.parent not in [stage / b for b in BLOBS] or \
                     not path.name.endswith(".json.gz"):
-                raise ValueError("Invalid retained market location")
+                raise ValueError("Invalid retained blob location")
             path.parent.mkdir(exist_ok=True)
             _, _, raw = reader.evidence.get(key)
             path.write_bytes(raw)
+        if signals - set(cast(Json, reader.desc.get("markets") or {})):
+            raise ValueError("Retained signal blobs differ from the rounds")
         with (
             gzip.open(root / CSV, "rb") as stream,
             (stage / "results.csv").open("wb") as out,
@@ -1027,7 +1026,7 @@ def materialize_in_place(directory: str | Path) -> None:
                         destination
                     ) != file_hash(source):
                         raise ValueError(
-                            "Native market changed during recovery"
+                            "Native %s blob changed during recovery" % blob
                         )
                     os.replace(source, destination)
                 if (root / blob).is_dir():
