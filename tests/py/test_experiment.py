@@ -32,7 +32,7 @@ from grid.experiment import (
     validation_errors,
 )
 from grid.limen import read_experiment
-from grid.recording import manifest_values, policy
+from grid.recording import GROUPS, manifest_values, policy
 from grid.server import direct_host, serve
 from grid.sweep import Json, Sweep
 
@@ -313,7 +313,9 @@ class ProjectRuns(unittest.TestCase):
         rid = self.p.start("old", 2, 1, True, True)
         with open(os.path.join(self.root, rid, "manifests", "s1.yaml")) \
                 as stream:
-            self.assertIsNone(get_value(stream.read(), "uel.recording"))
+            launched = stream.read()
+        for key in GROUPS:
+            self.assertIsNone(get_value(launched, "uel.recording." + key))
         wait(lambda: self.run_of(rid)["state"] == "finished")
 
     def test_legacy_inline_recording_policy_is_never_guessed(self) -> None:
