@@ -146,6 +146,25 @@ def _signal(value: Any) -> bool:
         type(v) is float and math.isfinite(v)) for v in cast(list[Any], value))
 
 
+def externalize_signals(record: Json, write: Callable[[str, bytes], None]
+                        ) -> Json:
+    """Replace each valid prediction and probability vector with the
+    reference Limen's v2 writer gives it, passing every blob's path and
+    payload to write."""
+    for field in ("preds", "probs"):
+        value: Any = record.get(field)
+        if not _signal(value):
+            continue
+        payload = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=True, allow_nan=False).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        write(SIGNALS + "/" + digest + ".json.gz", payload)
+        ref = {"sha256": digest, "count": len(cast(list[Any], value))}
+        record = {(k + "_ref" if k == field else k): (ref if k == field else v)
+                  for k, v in record.items()}
+    return record
+
+
 def restore_signals(record: Json, read: Callable[[str], bytes]) -> Json:
     """Hydrate v2 prediction and probability references after verifying
     each blob's digest and count, and that the vectors align."""

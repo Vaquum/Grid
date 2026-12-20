@@ -662,8 +662,13 @@ class Retention(unittest.TestCase):
             run = root / "run"
             shutil.copytree(FIXTURES / "limen_rule", run)
             records = compress(run, FORMAT_V2)
+            metadata = json.loads((run / "metadata.json").read_text())
+            metadata["limen_version"] = "6.0.1"
+            (run / "metadata.json").write_text(json.dumps(metadata))
             signals = sorted(p.name for p in (run / SIGNALS).iterdir())
             self.assertTrue(signals)
+            with gzip.open(run / COMPACT, "rb") as stream:
+                wires = [json.loads(line) for line in stream]
             expected = science(run, root / "before.json")
             desc = compact(
                 run, root / "shared.sqlite3", sealed=True, prune=True
@@ -677,6 +682,8 @@ class Retention(unittest.TestCase):
             self.assertTrue(verify(run)["exact"])
             reader = Reader(run)
             try:
+                self.assertFalse([e for e in reader.entries()
+                                  if "raw" in e["grid"]])
                 for record in records:
                     self.assertEqual(
                         encoded(reader.get(record["round_id"])),
@@ -686,6 +693,8 @@ class Retention(unittest.TestCase):
                 reader.close()
             exported = root / "export"
             materialize(run, exported)
+            with gzip.open(exported / COMPACT, "rb") as stream:
+                self.assertEqual([json.loads(line) for line in stream], wires)
             self.assertEqual(
                 sorted(p.name for p in (exported / SIGNALS).iterdir()),
                 signals,

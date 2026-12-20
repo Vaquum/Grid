@@ -33,11 +33,13 @@ from .limen import RoundResult, RoundSummary, round_object
 from .round_storage import (
     COMPACT,
     DESCRIPTOR,
+    FORMAT_V2,
     PLAIN,
     RETAINED,
     RETENTION_VERSIONS,
     SIGNALS,
     Json,
+    externalize_signals,
     frames,
     round_path,
 )
@@ -872,6 +874,16 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
         name = str(reader.desc["original_rounds"])
         count = 0
         market_refs = LRU(1 << 20)
+        v2 = name == COMPACT and json.loads(
+            (root / "metadata.json").read_bytes()
+        ).get("round_storage") == FORMAT_V2
+
+        def write_signal(path: str, payload: bytes) -> None:
+            blob = stage / path
+            blob.parent.mkdir(exist_ok=True)
+            if not blob.exists():
+                blob.write_bytes(
+                    gzip.compress(payload, compresslevel=1, mtime=0))
         with (stage / name).open("wb") as out:
             for entry in reader.entries():
                 node = cast(Json, entry["grid"])
@@ -901,6 +913,8 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
                             market_refs.put(key, ref, 512)
                         wire = {k: v for k, v in wire.items() if k != "market"}
                         wire["market_ref"] = ref
+                    if v2:
+                        wire = externalize_signals(wire, write_signal)
                     raw = encoded(wire) + b"\n"
                 out.write(
                     gzip.compress(raw, mtime=0) if name == COMPACT else raw
