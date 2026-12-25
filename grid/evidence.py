@@ -28,7 +28,13 @@ from .limen import (
     model_outputs,
     round_object,
 )
-from .round_storage import MEMBER_LIMIT, Json, read_local, restore
+from .round_storage import (
+    MEMBER_LIMIT,
+    Json,
+    read_local,
+    restore,
+    restore_signals,
+)
 
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 VECTOR_PATHS = (
@@ -471,6 +477,8 @@ class MarketCache:
         directory: str,
         read: Callable[[str], bytes] | None = None,
     ) -> Json:
+        read = read or (lambda n: read_local(directory, n))
+        record = restore_signals(record, read)
         if "market_ref" not in record:
             return record
         ref: Any = record["market_ref"]
@@ -480,9 +488,7 @@ class MarketCache:
         with self.lock:
             market: Any = self.memory.get(key)
         if market is None:
-            hydrated = restore(
-                record, read or (lambda n: read_local(directory, n))
-            )
+            hydrated = restore(record, read)
             market = hydrated["market"]
             with self.lock:
                 self.memory.put(key, market, len(market["ret"]) * 40 + 256)

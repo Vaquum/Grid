@@ -61,7 +61,7 @@ def main() -> None:
                 cores = status["project"]["cores"]
                 assert cores == effective_cpus() == int(
                     os.environ.get("GRID_EXPECT_CPUS", "2")), status
-                assert status["project"]["limen"]["version"] == "5.30.2"
+                assert status["project"]["limen"]["version"] == "6.0.1"
                 analysis = call("grid_analyze", analysis="schema",
                                 state={"run": status["runs"][0]["id"]})
                 assert analysis["result"]["profile"] == "limen", analysis
@@ -193,7 +193,7 @@ def main() -> None:
                 print(json.dumps({"imageAgent": "passed", "cores": cores,
                                   "node": subprocess.check_output([
                                       "node", "--version"], text=True).strip(),
-                                  "limen": "5.30.2"}))
+                                  "limen": "6.0.1"}))
             finally:
                 server.terminate()
                 server.wait(timeout=15)
