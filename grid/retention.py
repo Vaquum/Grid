@@ -33,15 +33,20 @@ from .limen import RoundResult, RoundSummary, round_object
 from .round_storage import (
     COMPACT,
     DESCRIPTOR,
+    FORMAT_V2,
     PLAIN,
     RETAINED,
     RETENTION_VERSIONS,
+    SIGNALS,
     Json,
+    externalize_signals,
     frames,
     round_path,
 )
 
 CSV = "results.csv.gz"
+# Content-addressed payload folders, retained and pruned together.
+BLOBS = ("round_market", SIGNALS)
 ARCHIVE_FORMAT = "grid-evidence-v1"
 TRANSITION = ".grid-materialized.json"
 
@@ -521,13 +526,13 @@ def _prune(directory: Path, desc: Json) -> None:
             raise ValueError(
                 "Original changed since archive publication: " + name
             )
-    market = directory / "round_market"
     evidence = Evidence(directory / desc["store"])
     try:
         for name, key in cast(Json, desc.get("markets") or {}).items():
             path = directory / name
-            if path.parent != market or not path.name.endswith(".json.gz"):
-                raise ValueError("Invalid retained market location")
+            if path.parent not in [directory / b for b in BLOBS] or \
+                    not path.name.endswith(".json.gz"):
+                raise ValueError("Invalid retained blob location")
             _, _, raw = evidence.get(key)
             if (
                 path.exists()
@@ -540,8 +545,10 @@ def _prune(directory: Path, desc: Json) -> None:
         (directory / name).unlink(missing_ok=True)
     for name in cast(Json, desc.get("markets") or {}):
         (directory / name).unlink(missing_ok=True)
-    if market.is_dir() and not any(market.iterdir()):
-        market.rmdir()
+    for blob in BLOBS:
+        folder = directory / blob
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
     sync_dir(directory)
 
 
@@ -624,11 +631,12 @@ def compact(
                 replay = ReplayClient(evidence.path.parent, runtime, evidence)
             sources = source_snapshots(metadata, evidence)
             market_nodes: Json = {}
-            for path in sorted((root / "round_market").glob("*.json.gz")):
-                raw = path.read_bytes()
-                market_nodes["round_market/" + path.name] = evidence.put(
-                    "bytes", len(raw), raw
-                )
+            for blob in BLOBS:
+                for path in sorted((root / blob).glob("*.json.gz")):
+                    raw = path.read_bytes()
+                    market_nodes[blob + "/" + path.name] = evidence.put(
+                        "bytes", len(raw), raw
+                    )
             checking = Reader(
                 root,
                 staged=(
@@ -856,7 +864,7 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
                 RETAINED,
                 "results.csv",
                 CSV,
-                "round_market",
+                *BLOBS,
             } or path.name.startswith(".grid-"):
                 continue
             if path.is_dir():
@@ -866,6 +874,13 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
         name = str(reader.desc["original_rounds"])
         count = 0
         market_refs = LRU(1 << 20)
+        v2 = name == COMPACT and json.loads(
+            (root / "metadata.json").read_bytes()
+        ).get("round_storage") == FORMAT_V2
+        signals: set[str] = set()
+
+        def write_signal(path: str, payload: bytes) -> None:
+            signals.add(path)
         with (stage / name).open("wb") as out:
             for entry in reader.entries():
                 node = cast(Json, entry["grid"])
@@ -895,6 +910,8 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
                             market_refs.put(key, ref, 512)
                         wire = {k: v for k, v in wire.items() if k != "market"}
                         wire["market_ref"] = ref
+                    if v2:
+                        wire = externalize_signals(wire, write_signal)
                     raw = encoded(wire) + b"\n"
                 out.write(
                     gzip.compress(raw, mtime=0) if name == COMPACT else raw
@@ -907,13 +924,14 @@ def materialize(directory: str | Path, destination: str | Path) -> Json:
             raise ValueError("Retained round file changed during export")
         for name, key in cast(Json, reader.desc.get("markets") or {}).items():
             path = stage / name
-            if path.parent != stage / "round_market" or not path.name.endswith(
-                ".json.gz"
-            ):
-                raise ValueError("Invalid retained market location")
+            if path.parent not in [stage / b for b in BLOBS] or \
+                    not path.name.endswith(".json.gz"):
+                raise ValueError("Invalid retained blob location")
             path.parent.mkdir(exist_ok=True)
             _, _, raw = reader.evidence.get(key)
             path.write_bytes(raw)
+        if signals - set(cast(Json, reader.desc.get("markets") or {})):
+            raise ValueError("Retained archive is missing a signal blob")
         with (
             gzip.open(root / CSV, "rb") as stream,
             (stage / "results.csv").open("wb") as out,
@@ -959,7 +977,7 @@ def materialize_in_place(directory: str | Path) -> None:
                             PLAIN,
                             COMPACT,
                             "results.csv",
-                            "round_market",
+                            *BLOBS,
                         ):
                             continue
                         if source.name in (RETAINED, CSV):
@@ -999,17 +1017,20 @@ def materialize_in_place(directory: str | Path) -> None:
             atomic_json(root / ".grid-materializing.json", plan)
             for name in names.values():
                 os.replace(target / name, root / name)
-            for source in (target / "round_market").glob("*.json.gz"):
-                market = root / "round_market"
-                market.mkdir(exist_ok=True)
-                destination = market / source.name
-                if destination.exists() and file_hash(
-                    destination
-                ) != file_hash(source):
-                    raise ValueError("Native market changed during recovery")
-                os.replace(source, destination)
-            if (root / "round_market").is_dir():
-                sync_dir(root / "round_market")
+            for blob in BLOBS:
+                for source in (target / blob).glob("*.json.gz"):
+                    market = root / blob
+                    market.mkdir(exist_ok=True)
+                    destination = market / source.name
+                    if destination.exists() and file_hash(
+                        destination
+                    ) != file_hash(source):
+                        raise ValueError(
+                            "Native %s blob changed during recovery" % blob
+                        )
+                    os.replace(source, destination)
+                if (root / blob).is_dir():
+                    sync_dir(root / blob)
             sync_dir(root)
             atomic_json(root / TRANSITION, plan)
             os.replace(root / DESCRIPTOR, root / (DESCRIPTOR + ".history"))

@@ -95,9 +95,7 @@ def main() -> None:
     ] = "/fixtures/retention/btc_spot_hourly.parquet"
     document["sfd"]["params"] = {key: [value] for key, value in point.items()}
     document["sfd"]["params"]["slip_bps"] = [5.0, 15.0, 25.0, 35.0, 45.0, 55.0]
-    document["uel"].update(
-        checkpoint_interval=1, n_permutations=6, post_processing=False
-    )
+    document["uel"].update(checkpoint_interval=1, n_permutations=6)
     stream = io.StringIO()
     yaml.dump(document, stream)
     with tempfile.TemporaryDirectory(prefix="retention-proof-") as tmp:

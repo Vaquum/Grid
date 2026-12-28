@@ -47,6 +47,7 @@ from typing import IO, Any, cast
 from .capacity import effective_cpus
 from .provenance import launch_identity
 from .recording import (
+    GROUPS,
     infer_recording,
     manifest_values,
     mark_manifest,
@@ -1371,6 +1372,12 @@ class Project:
             text = unmark_manifest(set_values(text, {
                 "uel.record_execution": bool(execution),
                 "uel.record_model_outputs": bool(outputs)}))
+            if self.capabilities()["recordingPolicy"]:
+                # Limen 5.31.2 omits every unset group; a legacy launch
+                # keeps the complete recording it always had.
+                text = set_values(text, {
+                    "uel.recording." + key: True for key in GROUPS
+                    if get_value(text, "uel.recording." + key) is None})
             text = re.sub(r"^# grid-launch-identity: .*\n?", "", text,
                           flags=re.M)
             recording_policy = infer_recording({}, record={

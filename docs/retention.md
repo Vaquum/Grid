@@ -57,7 +57,7 @@ immutable image. It has no network, a read-only filesystem, bounded CPU/RAM,
 read-only input/code mounts and a private socket. Grid receives no Docker
 socket. The returned runtime identity includes image, code, CPU platform and
 numeric thread settings. Supply it to retention with `--runtime SHA256`.
-Replay admission supports Limen 5.29.0 and 5.30.2 and requires the recorded
+Replay admission supports Limen 5.29.0, 5.30.2 and 6.0.1 and requires the recorded
 version to match the pinned runtime. Other versions retain complete evidence.
 When recording omits predictions, Grid preserves that absence and execution
 alignment; it does not recreate predictions or enable unsupported resume.
