@@ -1184,18 +1184,18 @@ class Project:
         '''
 
         if not NAME.fullmatch(name):
-            raise ValueError("Invalid predictor name")
+            raise ValueError('Invalid predictor name')
         folder = Path(self.root, COHORTS, name)
         with self.lock:
             spec = _read_json(str(folder / COHORT))
-            if not spec or spec.get("state") != "made" or not spec.get(
-                    "cohort_id"):
-                raise ValueError("Choose a finished predictor")
+            if not spec or spec.get('state') != 'made' or not spec.get(
+                    'cohort_id'):
+                raise ValueError('Choose a finished predictor')
             series = series_for(folder, spec)
             selected = active(Path(self.root))
             selected[series] = name
-            _write_json(os.path.join(self.root, ACTIVE), selected)
-        return {"series": series, "name": name}
+            _write_json(str(Path(self.root) / ACTIVE), selected)
+        return {'series': series, 'name': name}
 
     def cohorts(self) -> list[Json]:
         """The project's predictors, each cohorts/<name>/: its members, the
@@ -1229,13 +1229,13 @@ class Project:
                 "startedAt": spec.get("started_at"),
                 "madeAt": spec.get("made_at"), "chosen": spec.get("chosen"),
                 "progress": None, "tail": None}
-            if state == "made":
+            if state == 'made':
                 try:
                     series = series_for(Path(folder), spec)
                     entry.update(series=series, active=selected.get(
                         series) == name)
                 except ValueError as exc:
-                    entry["servingReason"] = str(exc)
+                    entry['servingReason'] = str(exc)
             if state == "training":
                 entry["progress"] = _progress(log)
             elif state == "failed":

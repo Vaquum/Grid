@@ -723,27 +723,31 @@ class TestAgent(unittest.TestCase):
         self.assertEqual(conflict["error"]["code"], "REQUEST_CONFLICT")
 
     def test_activation_is_exclusive_per_series(self) -> None:
-        for name, source in (("one", "hour"), ("two", "hour"),
-                             ("three", "day"), ("bad", "")):
-            folder = Path(self.project_root, "cohorts", name)
-            directory = folder / "experiment"
+        for name, source in (('one', 'hour'), ('two', 'hour'),
+                             ('three', 'day'), ('bad', ''), ('wrong', 'hour')):
+            folder = Path(self.project_root, 'cohorts', name)
+            directory = folder / 'experiment'
             directory.mkdir(parents=True)
-            (folder / "cohort.json").write_text(json.dumps({
-                "state": "made", "cohort_id": name, "permutation_ids": ["1"]}))
-            path = f"/bars/{source}/latest.arrow" if source else "btc.parquet"
-            data = {"params": {"file_path": path}}
-            metadata = {"sfd": {"manifest": {"data_source": data}}}
-            (directory / "metadata.json").write_text(json.dumps(
-                {"yaml_reference": metadata}))
-        for name in ("one", "three", "two", "one"):
-            self.call("grid_predictor_activate", name=name, requestId=name)
-        # Replaying the first receipt must not reactivate its predictor.
-        listing = self.call("grid_status")["project"]["cohorts"]
-        self.assertEqual({c["name"] for c in listing if c.get("active")},
-                         {"two", "three"})
-        self.assertIn("Arrow", listing[0]["servingReason"])
-        with self.assertRaisesRegex(ValueError, "Arrow"):
-            self.project.activate("bad")
+            (folder / 'cohort.json').write_text(json.dumps({
+                'state': 'made', 'cohort_id': name, 'permutation_ids': ['1']}))
+            path = f"/bars/{source}/latest.arrow" if source else 'btc.parquet'
+            method = 'limen.data.HistoricalData.get_arrow_file'
+            if name == 'wrong':
+                method = 'other'
+            data = {'params': {'file_path': path}, 'method': method}
+            metadata = {'sfd': {'manifest': {'data_source': data}}}
+            (directory / 'metadata.json').write_text(json.dumps(
+                {'yaml_reference': metadata}))
+        for name in ('one', 'three', 'two', 'one'):
+            self.call('grid_predictor_activate', name=name, requestId=name)
+        listing = self.call('grid_status')['project']['cohorts']
+        self.assertEqual({c['name'] for c in listing if c.get('active')},
+                         {'two', 'three'})
+        self.assertIn('Arrow', listing[0]['servingReason'])
+        with self.assertRaisesRegex(ValueError, 'Arrow'):
+            self.project.activate('bad')
+        with self.assertRaisesRegex(ValueError, 'Arrow'):
+            self.project.activate('wrong')
 
     def test_cohort_judging_and_predictor_progress(self):
         query = self.call("grid_analyze", analysis="cohort", members=2)

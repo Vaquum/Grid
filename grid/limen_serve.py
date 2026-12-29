@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .limen_cohort import keep, version, write
-from .serving import active, members, series_for
+from .serving import active, component, members, series_for
 
 __all__ = ['bind', 'main', 'tick']
 
@@ -140,6 +140,40 @@ def predictions(rows: list[Any]) -> Any:
                'probability': pl.Float64, 'reason_code': pl.Int8}).sort('ts')
 
 
+def valid_frame(frame: Any) -> bool:
+
+    '''
+    Check the serving schema and binary row constraints.
+
+    Args:
+        frame (Any): Published or newly scored predictions
+
+    Returns:
+        bool: Whether all rows can be served
+    '''
+
+    if frame.schema != predictions([]).schema:
+        return False
+    ts = frame['ts']
+    probability = frame['probability'].drop_nulls()
+    return bool(ts.null_count() == 0 and ts.is_sorted()
+                and ts.n_unique() == frame.height
+                and frame['prediction'].drop_nulls().is_in([0, 1]).all()
+                and probability.is_finite().all()
+                and probability.is_between(0, 1).all()
+                and frame['reason_code'].null_count() == 0
+                and frame['reason_code'].is_in(list(REASONS.values())).all())
+
+
+def _withdraw(output: Path, series: str) -> None:
+    manifest = output / 'serving_manifest.json'
+    if manifest.exists():
+        saved = json.loads(manifest.read_bytes())
+        if series in saved['series']:
+            del saved['series'][series]
+            write(str(manifest), saved)
+
+
 def refresh(folder: Path, series: str, arrow: Path, output: Path
             ) -> dict[str, Any]:
 
@@ -168,8 +202,13 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     same = (not pending.exists() and marker.is_file() and path.is_file()
             and marker.read_text().strip() == identity)
     previous = pl.read_ipc(path) if same else predictions([])
-    last = previous['ts'].max()
     closed = bars(arrow, series)
+    dates = closed['datetime'].dt.epoch('ns')
+    if same and (not valid_frame(previous) or not previous['ts'].equals(
+            dates.head(previous.height))):
+        previous = predictions([])
+        same = False
+    last = previous['ts'].max()
     count = (closed.height if last is None else
              closed.filter(pl.col('datetime').dt.epoch('ns') > last).height)
     frame = previous
@@ -179,10 +218,12 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
             else predictions([])
         if last is not None:
             frame = pl.concat([previous, frame.filter(pl.col('ts') > last)])
+        if not valid_frame(frame) or not frame['ts'].equals(dates):
+            raise ValueError('Invalid predictions for closed bars')
         tmp = path.with_suffix('.tmp')
         frame.rechunk().write_ipc(tmp, compression='uncompressed')
         if not same:
-            # An unfinished switch forces a backfill on the next tick.
+            _withdraw(output, series)
             pending.write_text(identity)
         tmp.replace(path)
         if not same:
@@ -208,8 +249,8 @@ def tick(project: Path, arrow: Path, output: Path) -> None:
     entries: dict[str, Any] = {}
     for series, name in active(project).items():
         try:
-            entries[series] = refresh(project / 'cohorts' / name, series,
-                                      arrow, output)
+            folder = project / 'cohorts' / component(name)
+            entries[series] = refresh(folder, series, arrow, output)
         except Exception:
             LOG.exception('Cannot refresh %s for %s', name, series)
     write(str(output / 'serving_manifest.json'), {

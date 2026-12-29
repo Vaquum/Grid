@@ -656,8 +656,8 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Any:
             raise ValueError("%s is text" % key)
         return v
 
-    if action == "activate":
-        return project.activate(text("name"))
+    if action == 'activate':
+        return project.activate(text('name'))
     if action == "validate":
         return project.validation(text("text"))
     if action == "save":

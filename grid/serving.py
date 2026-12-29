@@ -4,9 +4,27 @@ import json
 from pathlib import Path
 from typing import Any
 
-__all__ = ['ACTIVE', 'active', 'members', 'series_for']
+__all__ = ['ACTIVE', 'active', 'component', 'members', 'series_for']
 
 ACTIVE = 'active-cohorts.json'
+
+
+def component(value: object) -> str:
+
+    '''
+    Check a single directory or file name from a saved selection.
+
+    Args:
+        value (object): Stored path component
+
+    Returns:
+        str: Checked name
+    '''
+
+    if not isinstance(value, str) or value == '..' or not Path(value).name \
+            or Path(value).name != value:
+        raise ValueError('Invalid predictor path component')
+    return value
 
 
 def members(folder: Path, spec: dict[str, Any]) -> list[tuple[Path, str]]:
@@ -23,9 +41,11 @@ def members(folder: Path, spec: dict[str, Any]) -> list[tuple[Path, str]]:
     '''
 
     if spec.get('rounds'):
-        return [(folder / 'experiments' / label, pid)
+        return [(folder / 'experiments' / component(label),
+                 component(pid))
                 for label, pid in spec['rounds']]
-    return [(folder / 'experiment', pid) for pid in spec['permutation_ids']]
+    return [(folder / 'experiment', component(pid))
+            for pid in spec['permutation_ids']]
 
 
 def series_for(folder: Path, spec: dict[str, Any]) -> str:
@@ -47,6 +67,8 @@ def series_for(folder: Path, spec: dict[str, Any]) -> str:
             meta = json.loads((directory / 'metadata.json').read_bytes())
             manifest = meta['yaml_reference']['sfd']['manifest']
             source = manifest['data_source']
+            if source['method'] != 'limen.data.HistoricalData.get_arrow_file':
+                raise ValueError
             path = Path(source['params']['file_path'])
             if (path.name != 'latest.arrow' or not path.parent.name
                     or '..' in path.parts):

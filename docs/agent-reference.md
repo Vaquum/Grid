@@ -67,6 +67,7 @@ Unknown fields fail. Writes require a new `requestId` for each new intent.
 | `grid_resume` | `run`* (project ID), `requestId`* | `{ "ok": true }` means resume was accepted. Observe the resumed run through status. |
 | `grid_open` | `run`* (project ID) | `sweepRun`: analysis run ID. Use it in analysis, reports and row references. Opening an already-open run returns its existing ID. |
 | `grid_cohort_evaluate` | `members`* (references); `fee`, `slip` (bps) | Evaluation fields below. Requires local round recordings; it does not train anything. |
+| `grid_predictor_activate` | `name`*, `requestId`* | Activate one made predictor per Arrow series and replace the previous selection. Returns `series` and `name`. Check `project.cohorts` for `series` and `active`, or `servingReason` when ineligible. |
 | `grid_predictor_create` | `name`*, `members`*, `how`* (object), `requestId`* | `cohort`: predictor name. Observe `project.cohorts` until `made` or `failed`. `how` stores selection provenance with the artifact. |
 | `grid_receipt` | `requestId`* | Durable journal record described below. This is distinct from a live run/predictor job. |
 
