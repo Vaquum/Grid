@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import logging
@@ -18,7 +19,6 @@ from .serving import active, component, members, series_for
 __all__ = ['bind', 'main', 'tick']
 
 LOG = logging.getLogger(__name__)
-WARMUP = 2000
 INTERVAL = 60
 REASONS = {None: 0, 'warm-up': 1, 'inside-training-window': 2,
            'null-features': 3, 'sensor-error': 4}
@@ -115,13 +115,14 @@ def bind(folder: Path, spec: dict[str, Any]) -> Any:
     return cohort
 
 
-def predictions(rows: list[Any]) -> Any:
+def predictions(rows: list[Any], timestamps: Any) -> Any:
 
     '''
     Compute the binary prediction frame in timestamp order.
 
     Args:
         rows (list[Any]): Limen bar predictions
+        timestamps (Any): Original UTC nanoseconds in scoring order
 
     Returns:
         Any: Frame with 'ts', 'prediction', 'probability' and 'reason_code'
@@ -131,8 +132,12 @@ def predictions(rows: list[Any]) -> Any:
     if any(row.prediction not in (None, 0, 1) for row in values):
         raise ValueError('Expected binary predictions')
     dates = pl.Series([row.datetime for row in values])
+    if len(values) != len(rows) or len(rows) != len(timestamps):
+        raise ValueError('Mismatched prediction count')
+    if rows and not dates.dt.epoch('us').equals(timestamps // 1000):
+        raise ValueError('Mismatched prediction timestamps')
     return pl.DataFrame({
-        'ts': dates.dt.epoch('ns') if values else [],
+        'ts': timestamps,
         'prediction': [row.prediction for row in values],
         'probability': [row.probability for row in values],
         'reason_code': [REASONS[row.reason] for row in values],
@@ -152,7 +157,7 @@ def valid_frame(frame: Any) -> bool:
         bool: Whether all rows can be served
     '''
 
-    if frame.schema != predictions([]).schema:
+    if frame.schema != predictions([], []).schema:
         return False
     ts = frame['ts']
     probability = frame['probability'].drop_nulls()
@@ -178,7 +183,7 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
             ) -> dict[str, Any]:
 
     '''
-    Compute the backfill or append new rows with warm-up history.
+    Score all closed bars when the input or output changes.
 
     Args:
         folder (Path): Saved predictor directory
@@ -201,36 +206,38 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     pending = marker.with_suffix('.tmp')
     same = (not pending.exists() and marker.is_file() and path.is_file()
             and marker.read_text().strip() == identity)
-    previous = pl.read_ipc(path) if same else predictions([])
-    closed = bars(arrow, series)
+    closed = bars(arrow, series).rechunk()
     dates = closed['datetime'].dt.epoch('ns')
-    if same and (not valid_frame(previous) or not previous['ts'].equals(
-            dates.head(previous.height))):
-        previous = predictions([])
-        same = False
-    last = previous['ts'].max()
-    count = (closed.height if last is None else
-             closed.filter(pl.col('datetime').dt.epoch('ns') > last).height)
-    frame = previous
-    if count or not same:
-        tail = closed.tail(WARMUP + count)
-        frame = predictions(bind(folder, spec).predict_all(tail)) if count \
-            else predictions([])
-        if last is not None:
-            frame = pl.concat([previous, frame.filter(pl.col('ts') > last)])
+    stamp = directory / '.serving-cache'
+    source = hashlib.sha256(closed.write_ipc(None).getbuffer()).hexdigest()
+    if same and stamp.is_file():
+        with path.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        unchanged = stamp.read_bytes() == f"{source} {digest}".encode()
+    else:
+        unchanged = False
+    if not unchanged:
+        rows: list[Any] = (bind(folder, spec).predict_all(closed)
+                           if closed.height else [])
+        frame = predictions(rows, dates)
         if not valid_frame(frame) or not frame['ts'].equals(dates):
             raise ValueError('Invalid predictions for closed bars')
         tmp = path.with_suffix('.tmp')
         frame.rechunk().write_ipc(tmp, compression='uncompressed')
+        with tmp.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
         if not same:
             _withdraw(output, series)
             pending.write_text(identity)
         tmp.replace(path)
         if not same:
             pending.replace(marker)
+        cache = stamp.with_suffix('.tmp')
+        cache.write_text(f"{source} {digest}")
+        cache.replace(stamp)
     return {'cohort_id': identity, 'name': folder.name,
-            'path': f"{series}/latest.arrow", 'rows': frame.height,
-            'max_ts': frame['ts'].max(), 'prediction_mode': 'binary',
+            'path': f"{series}/latest.arrow", 'rows': closed.height,
+            'max_ts': dates.max(), 'prediction_mode': 'binary',
             'trade_contract_digest': None}
 
 
@@ -247,7 +254,12 @@ def tick(project: Path, arrow: Path, output: Path) -> None:
 
     output.mkdir(parents=True, exist_ok=True)
     entries: dict[str, Any] = {}
-    for series, name in active(project).items():
+    try:
+        selection = active(project)
+    except (OSError, ValueError):
+        LOG.exception('Cannot read active cohorts')
+        return
+    for series, name in selection.items():
         try:
             folder = project / 'cohorts' / component(name)
             entries[series] = refresh(folder, series, arrow, output)
@@ -270,7 +282,10 @@ def main() -> None:
     args = parser.parse_args()
     while True:
         start = time.monotonic()
-        tick(args.project, args.arrow, args.output)
+        try:
+            tick(args.project, args.arrow, args.output)
+        except Exception:
+            LOG.exception('Serving tick failed, retrying next interval')
         time.sleep(max(0, INTERVAL - (time.monotonic() - start)))
 
 

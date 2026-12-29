@@ -748,6 +748,9 @@ class TestAgent(unittest.TestCase):
             self.project.activate('bad')
         with self.assertRaisesRegex(ValueError, 'Arrow'):
             self.project.activate('wrong')
+        Path(self.project_root, 'active-cohorts.json').write_text('{')
+        listing = self.project.cohorts()
+        self.assertIn('active-cohorts.json', listing[0]['servingReason'])
 
     def test_cohort_judging_and_predictor_progress(self):
         query = self.call("grid_analyze", analysis="cohort", members=2)

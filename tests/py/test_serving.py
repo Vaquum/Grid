@@ -17,6 +17,20 @@ FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures'
 
 @unittest.skipUnless(importlib.util.find_spec('limen'), 'needs Limen')
 class TestServing(unittest.TestCase):
+    def test_scheduler_retries_failed_tick(self) -> None:
+        from grid import limen_serve as serve
+
+        args = ['serve', '--project', '.', '--arrow', '.', '--output', '.']
+        with patch('sys.argv', args), \
+                patch.object(serve, 'tick',
+                         side_effect=[OSError, KeyboardInterrupt]) as run, \
+                patch.object(serve.time, 'sleep') as sleep, \
+                self.assertLogs(serve.LOG, 'ERROR'), \
+                self.assertRaises(KeyboardInterrupt):
+            serve.main()
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once()
+
     def test_publish(self) -> None:
         from grid import limen_cohort
         from grid import limen_serve as serve
@@ -62,6 +76,15 @@ class TestServing(unittest.TestCase):
             active.write_text(json.dumps({'hour': 'btc'}))
             payload = Path('hour/latest.arrow')
             full = (root / 'full' / payload).read_bytes()
+            active.write_text('{')
+            with self.assertLogs(serve.LOG, 'ERROR'):
+                serve.tick(root, arrow, root / 'full')
+            active.write_text(json.dumps({'hour': 'btc'}))
+            data.with_columns(pl.col('ts') + 7).write_ipc(source)
+            serve.tick(root, arrow, root / 'ns')
+            ns = pl.read_ipc(root / 'ns' / payload)
+            self.assertEqual(ns['ts'].to_list(),
+                             (data['ts'].head(3999) + 7).to_list())
             output = root / 'incremental'
             path = output / payload
             data.head(3600).write_ipc(source)
@@ -72,12 +95,18 @@ class TestServing(unittest.TestCase):
                     self.assertLogs(serve.LOG, 'ERROR'):
                 serve.tick(root, arrow, output)
             self.assertEqual(path.read_bytes(), before)
+            for count in (3700, 3850):
+                data.head(count).write_ipc(source)
+                serve.tick(root, arrow, output)
+            data.write_ipc(source)
             cohort = serve.bind(folder, json.loads(spec.read_bytes()))
             with patch.object(serve, 'bind', return_value=cohort), \
                     patch.object(cohort, 'predict_all',
                                  wraps=cohort.predict_all) as score:
                 serve.tick(root, arrow, output)
-                self.assertEqual(score.call_args.args[0].height, 2400)
+                self.assertEqual(score.call_args.args[0].height, 3999)
+                serve.tick(root, arrow, output)
+                score.assert_called_once()
             self.assertEqual(path.read_bytes(), full)
             frame = pl.read_ipc(path)
             self.assertEqual(frame.dtypes, [pl.Int64, pl.Float64,
@@ -85,6 +114,23 @@ class TestServing(unittest.TestCase):
             self.assertTrue(frame['ts'].is_sorted())
             values = set(frame['prediction'].drop_nulls())
             self.assertTrue(values and values <= {0, 1})
+            compressed = output / 'compressed.arrow'
+            pl.concat([frame.head(100), frame.slice(100)]).write_ipc(
+                compressed, compression='zstd')
+            compressed.replace(path)
+            serve.tick(root, arrow, output)
+            self.assertEqual(path.read_bytes(), full)
+            revised = data.with_columns(
+                pl.when(pl.int_range(pl.len()) == 3500)
+                .then(pl.col('close') * 1.05)
+                .otherwise(pl.col('close')).alias('close'))
+            revised.write_ipc(source)
+            serve.tick(root, arrow, output)
+            serve.tick(root, arrow, root / 'corrected')
+            self.assertEqual(path.read_bytes(),
+                             (root / 'corrected' / payload).read_bytes())
+            self.assertNotEqual(path.read_bytes(), full)
+            data.write_ipc(source)
             old = frame.with_columns(pl.col('prediction').cast(pl.Int8))
             old.write_ipc(output / 'old.arrow')
             (output / 'old.arrow').replace(path)

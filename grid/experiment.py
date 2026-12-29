@@ -1204,7 +1204,10 @@ class Project:
         with its cohort id, or failed with the end of its log)."""
         top = os.path.join(self.root, COHORTS)
         out: list[Json] = []
-        selected = active(Path(self.root))
+        try:
+            selected = active(Path(self.root))
+        except (OSError, ValueError):
+            selected = None
         for name in sorted(_listdir(top)):
             folder = os.path.join(top, name)
             spec = _read_json(os.path.join(folder, COHORT))
@@ -1231,6 +1234,8 @@ class Project:
                 "progress": None, "tail": None}
             if state == 'made':
                 try:
+                    if selected is None:
+                        raise ValueError('Cannot read active-cohorts.json')
                     series = series_for(Path(folder), spec)
                     entry.update(series=series, active=selected.get(
                         series) == name)

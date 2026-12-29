@@ -149,9 +149,12 @@ Furnace and Grid against the same output folder at the same time.
 python -m grid.limen_serve --project /data/project --arrow /opt/arrow --output /data/serving
 ```
 
-Each minute the scheduler excludes the forming bar and adds closed bars
-with 2,000 preceding bars of context when available. A new predictor
-rebuilds its history. Missing or outdated sensors are trained again from
+Each minute the scheduler excludes the forming bar. A change to any
+closed bar or the active cohort triggers scoring of the entire history.
+A fixed lookback can change recursive indicators and prediction batches
+can affect rounding. The scheduler skips scoring when the cohort matches
+and the closed inputs and published file match their digests in
+`.serving-cache`. Missing or outdated sensors are trained again from
 the project's saved results. Only series in the latest
 `serving_manifest.json` refreshed successfully. Check the scheduler log
 for omitted series. Activation alone does not start the scheduler.

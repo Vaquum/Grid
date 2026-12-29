@@ -23,7 +23,7 @@ sfd:
           group: momentum
       - func: limen.indicators.wilder_rsi
         params:
-          period: 14
+          period: 300
           group: momentum
     target:
       name: quantile_flag
@@ -37,7 +37,7 @@ sfd:
       from_params: scaler_type
     reference_architecture: limen.sfd.reference_architecture.logreg_binary
   params:
-    scaler_type: [logreg]
+    scaler_type: [robust]
     C: [1.0, 0.5]
     random_state: [42]
 uel:

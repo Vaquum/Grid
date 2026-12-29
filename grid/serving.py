@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 __all__ = ['ACTIVE', 'active', 'component', 'members', 'series_for']
 
@@ -95,6 +95,10 @@ def active(root: Path) -> dict[str, str]:
     '''
 
     try:
-        return json.loads((root / ACTIVE).read_bytes())
+        selection: Any = json.loads((root / ACTIVE).read_bytes())
     except FileNotFoundError:
         return {}
+    if not isinstance(selection, dict):
+        raise ValueError('Invalid active cohort selection')
+    return {component(key): component(value)
+            for key, value in cast(dict[str, str], selection).items()}
