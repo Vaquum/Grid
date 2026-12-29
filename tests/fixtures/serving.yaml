@@ -1,0 +1,48 @@
+schema_version: "1.0"
+metadata:
+  name: grid_serving
+  mode: development
+sfd:
+  manifest:
+    type: ml
+    data_source:
+      method: limen.data.HistoricalData.get_arrow_file
+      params:
+        file_path: "ARROW_PATH"
+    split_dates:
+      train_start: "2025-01-01"
+      train_end: "2025-02-01"
+      val_start: "2025-02-01"
+      val_end: "2025-02-08"
+      test_start: "2025-02-08"
+      test_end: "2025-02-15"
+    indicators:
+      - func: limen.indicators.roc
+        params:
+          period: 1
+          group: momentum
+      - func: limen.indicators.wilder_rsi
+        params:
+          period: 14
+          group: momentum
+    target:
+      name: quantile_flag
+      class: limen.targets.QuantileBinaryTarget
+      fit_params:
+        source_column: roc_1
+        quantile: 0.5
+      transform_params:
+        shift: -1
+    scaler:
+      from_params: scaler_type
+    reference_architecture: limen.sfd.reference_architecture.logreg_binary
+  params:
+    scaler_type: [logreg]
+    C: [1.0, 0.5]
+    random_state: [42]
+uel:
+  n_permutations: 2
+  search_strategy:
+    type: random
+  output_format: csv
+  output_path: experiment

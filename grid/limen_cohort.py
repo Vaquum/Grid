@@ -87,8 +87,10 @@ def keep(directory: str, sensor: Any, limen_version: str | None,
     pid = str(sensor.permutation_id)
     # a sensor pickles before its manifest is built (Furnace's way)
     sensor._manifest = None
-    with open(os.path.join(store, pid + ".pkl"), "wb") as f:
+    path = os.path.join(store, pid + ".pkl")
+    with open(path + ".tmp", "wb") as f:
         pickle.dump(sensor, f)
+    os.replace(path + ".tmp", path)
     write(os.path.join(store, pid + ".json"), {
         "limen_version": limen_version,
         "sklearn_version": sklearn_version,

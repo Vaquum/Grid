@@ -42,6 +42,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import IO, Any, cast
 
 from .capacity import effective_cpus
@@ -63,6 +64,7 @@ from .retention import (
     results_path,
 )
 from .round_storage import round_path
+from .serving import ACTIVE, active, series_for
 
 Json = dict[str, Any]
 
@@ -1169,6 +1171,32 @@ class Project:
                 "cohorts": self.cohorts()}
 
     # -- predictors -----------------------------------------------------------
+    def activate(self, name: str) -> Json:
+
+        '''
+        Create the active selection for a finished predictor.
+
+        Args:
+            name (str): Finished predictor name
+
+        Returns:
+            Json: Selected series and predictor name
+        '''
+
+        if not NAME.fullmatch(name):
+            raise ValueError("Invalid predictor name")
+        folder = Path(self.root, COHORTS, name)
+        with self.lock:
+            spec = _read_json(str(folder / COHORT))
+            if not spec or spec.get("state") != "made" or not spec.get(
+                    "cohort_id"):
+                raise ValueError("Choose a finished predictor")
+            series = series_for(folder, spec)
+            selected = active(Path(self.root))
+            selected[series] = name
+            _write_json(os.path.join(self.root, ACTIVE), selected)
+        return {"series": series, "name": name}
+
     def cohorts(self) -> list[Json]:
         """The project's predictors, each cohorts/<name>/: its members, the
         result directory or directories they came from, how they were
@@ -1176,6 +1204,7 @@ class Project:
         with its cohort id, or failed with the end of its log)."""
         top = os.path.join(self.root, COHORTS)
         out: list[Json] = []
+        selected = active(Path(self.root))
         for name in sorted(_listdir(top)):
             folder = os.path.join(top, name)
             spec = _read_json(os.path.join(folder, COHORT))
@@ -1200,6 +1229,13 @@ class Project:
                 "startedAt": spec.get("started_at"),
                 "madeAt": spec.get("made_at"), "chosen": spec.get("chosen"),
                 "progress": None, "tail": None}
+            if state == "made":
+                try:
+                    series = series_for(Path(folder), spec)
+                    entry.update(series=series, active=selected.get(
+                        series) == name)
+                except ValueError as exc:
+                    entry["servingReason"] = str(exc)
             if state == "training":
                 entry["progress"] = _progress(log)
             elif state == "failed":

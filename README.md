@@ -133,6 +133,31 @@ A write needs the page's own token, from the page's own origin; on a
 project the server answers only requests that name it by its address or
 as `localhost`.
 
+### Serve binary predictions
+
+In Cohort, select **Activate** beside a made predictor. The button names
+the predictor it will replace when its series already has one. Agents use
+`grid_predictor_activate` with `name` and a unique `requestId`. Check
+`grid_status` for the selection or the reason a predictor cannot serve.
+Every member must use the same `<series>/latest.arrow` source.
+
+Run one scheduler in Limen's Python from Grid's root. Use a trusted
+project, a read-only bar store and a separate output folder. Never run
+Furnace and Grid against the same output folder at the same time.
+
+```sh
+python -m grid.limen_serve --project /data/project --arrow /opt/arrow --output /data/serving
+```
+
+Each minute the scheduler excludes the forming bar and adds closed bars
+with 2,000 preceding bars of context when available. A new predictor
+rebuilds its history. Missing or outdated sensors are trained again from
+the project's saved results. Only series in the latest
+`serving_manifest.json` refreshed successfully. Check the scheduler log
+for omitted series. Activation alone does not start the scheduler.
+
+### Static snapshots
+
 A static snapshot, for reading offline or sharing:
 
 ```sh
