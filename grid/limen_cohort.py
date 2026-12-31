@@ -1,7 +1,9 @@
 """Make a Limen cohort predictor, in Limen's own Python (the Cohort view's
 Make predictor). Grid's server writes the cohort's folder and runs this
 script with the Python Limen is installed in; nothing of Grid is imported
-here, and Grid never imports this file.
+here. The serving worker also imports the sensor storage helpers.
+A single target-exposure sensor bypasses binary aggregation. Its identity
+includes the manifest, permutation and trade contract digest.
 
     python limen_cohort.py COHORT_DIR
 
@@ -25,6 +27,7 @@ object a line.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import inspect
 import json
@@ -100,6 +103,48 @@ def keep(directory: str, sensor: Any, limen_version: str | None,
         "permutation_id": pid})
 
 
+def signed_identity(sensor: Any) -> tuple[str, str]:
+
+    '''
+    Compute a signed predictor identity bound to its trade contract.
+
+    Args:
+        sensor (Any): Trained target-exposure sensor
+
+    Returns:
+        tuple[str, str]: Predictor id and contract digest
+    '''
+
+    contract = sensor.trade_contract
+    if (not contract or contract['policy']['prediction_mode']
+            != sensor.prediction_mode):
+        raise ValueError('Expected a signed trade contract')
+    module = importlib.import_module('limen.backtest.trade_contract')
+    digest = module.contract_digest(contract)
+    key = json.dumps([sensor.manifest_id, sensor.permutation_id, digest])
+    return 'sha256:' + hashlib.sha256(key.encode()).hexdigest(), digest
+
+
+def _signed(folder: str, spec: dict[str, Any], sensors: list[Any],
+            directory: str, release: str | None, sklearn: str | None) -> bool:
+    if not any(getattr(s, 'prediction_mode', None) == 'target_exposure'
+               for s in sensors):
+        return False
+    if len(sensors) != 1:
+        raise ValueError('Target exposure requires exactly one member')
+    sensor = sensors[0]
+    identity, digest = signed_identity(sensor)
+    keep(directory, sensor, release, sklearn)
+    spec.update(state='made', cohort_id=identity,
+                manifest_id=sensor.manifest_id,
+                prediction_mode=sensor.prediction_mode,
+                trade_contract_digest=digest,
+                limen_version=release, made_at=round(time.time(), 3))
+    write(str(Path(folder) / 'cohort.json'), spec)
+    say(stage='done', cohort_id=identity)
+    return True
+
+
 def main(folder: str) -> int:
     path = os.path.join(folder, "cohort.json")
     with open(path, encoding="utf-8") as f:
@@ -127,6 +172,9 @@ def main(folder: str) -> int:
             say(stage="train", member=k + 1, of=len(ids), id=pid)
             sensors.extend(trainer.train([pid]))
         say(stage="bind", members=len(sensors))
+        if _signed(folder, spec, sensors, experiment,
+                   limen_version, sklearn_version):
+            return 0
         cohort: Any = limen.Cohort(experiment_log_path=experiment,
                                    permutation_ids=ids)
         cohort.set_members(sensors)
@@ -158,6 +206,9 @@ def main(folder: str) -> int:
                     sensors.append(sensor)
                     made.append((directory, sensor))
         say(stage="bind", members=len(sensors), sources=len(sources))
+        if made and _signed(folder, spec, sensors, made[0][0],
+                            limen_version, sklearn_version):
+            return 0
         cohort = limen.Cohort(rounds=[
             (os.path.join(folder, "experiments", label), pid)
             for label, pid in rounds])

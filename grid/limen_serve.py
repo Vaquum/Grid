@@ -1,4 +1,4 @@
-"""Refresh active binary predictors in Limen's Python every minute."""
+"""Refresh active predictors in Limen's Python every minute."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .limen_cohort import keep, version, write
+from .limen_cohort import keep, signed_identity, version, write
 from .serving import active, component, members, series_for
 
 __all__ = ['bind', 'main', 'tick']
@@ -81,14 +81,14 @@ def load_sensor(directory: Path, pid: str, release: str | None,
 def bind(folder: Path, spec: dict[str, Any]) -> Any:
 
     '''
-    Create a verified cohort and retrain missing or stale members.
+    Bind a verified predictor and retrain missing or stale members.
 
     Args:
         folder (Path): Saved predictor directory
         spec (dict[str, Any]): Saved cohort definition
 
     Returns:
-        Any: Bound Limen cohort with its original identity
+        Any: Bound binary cohort or single signed sensor
     '''
 
     release = version('vaquum-limen', 'limen')
@@ -104,6 +104,13 @@ def bind(folder: Path, spec: dict[str, Any]) -> Any:
             sensor, = trainers[directory].train([pid])
             keep(str(directory), sensor, release, sklearn)
         sensors.append(sensor)
+    if spec.get('prediction_mode') == 'target_exposure':
+        sensor, = sensors
+        if (sensor.prediction_mode != 'target_exposure'
+                or signed_identity(sensor) != (spec['cohort_id'],
+                                               spec['trade_contract_digest'])):
+            raise ValueError('The signed sensor or contract changed')
+        return sensor
     if spec.get('rounds'):
         cohort = limen.Cohort(rounds=[(str(d), p) for d, p in rounds])
     else:
@@ -115,22 +122,30 @@ def bind(folder: Path, spec: dict[str, Any]) -> Any:
     return cohort
 
 
-def predictions(rows: list[Any], timestamps: Any) -> Any:
+def predictions(rows: list[Any], timestamps: Any,
+                digest: str | None = None) -> Any:
 
     '''
-    Compute the binary prediction frame in timestamp order.
+    Compute the prediction frame in timestamp order.
 
     Args:
         rows (list[Any]): Limen bar predictions
         timestamps (Any): Original UTC nanoseconds in scoring order
+        digest (str | None): Expected signed contract digest
 
     Returns:
         Any: Frame with 'ts', 'prediction', 'probability' and 'reason_code'
     '''
 
     values = [row for row in rows if row.datetime is not None]
-    if any(row.prediction not in (None, 0, 1) for row in values):
-        raise ValueError('Expected binary predictions')
+    for row in values:
+        if digest is None:
+            if row.prediction not in (None, 0, 1):
+                raise ValueError('Expected binary predictions')
+        elif (row.reason is None or row.prediction is not None
+              or row.trade_contract_digest is not None):
+            if row.trade_contract_digest != digest:
+                raise ValueError('Prediction contract digest mismatch')
     dates = pl.Series([row.datetime for row in values])
     if len(values) != len(rows) or len(rows) != len(timestamps):
         raise ValueError('Mismatched prediction count')
@@ -145,13 +160,14 @@ def predictions(rows: list[Any], timestamps: Any) -> Any:
                'probability': pl.Float64, 'reason_code': pl.Int8}).sort('ts')
 
 
-def valid_frame(frame: Any) -> bool:
+def valid_frame(frame: Any, signed: bool = False) -> bool:
 
     '''
-    Check the serving schema and binary row constraints.
+    Check the serving schema and prediction constraints.
 
     Args:
         frame (Any): Published or newly scored predictions
+        signed (bool): Whether to allow fractional target exposures
 
     Returns:
         bool: Whether all rows can be served
@@ -161,9 +177,12 @@ def valid_frame(frame: Any) -> bool:
         return False
     ts = frame['ts']
     probability = frame['probability'].drop_nulls()
+    targets = frame['prediction'].drop_nulls()
+    allowed = (targets.is_between(-1, 1) if signed
+               else targets.is_in([0, 1]))
     return bool(ts.null_count() == 0 and ts.is_sorted()
                 and ts.n_unique() == frame.height
-                and frame['prediction'].drop_nulls().is_in([0, 1]).all()
+                and allowed.all()
                 and probability.is_finite().all()
                 and probability.is_between(0, 1).all()
                 and frame['reason_code'].null_count() == 0
@@ -177,6 +196,20 @@ def _withdraw(output: Path, series: str) -> None:
         if series in saved['series']:
             del saved['series'][series]
             write(str(manifest), saved)
+
+
+def _replace_contract(contract: Path, predictor: Any,
+                      expected: str | None) -> None:
+    if expected is not None:
+        payload = json.dumps(predictor.trade_contract, sort_keys=True,
+                             separators=(',', ':'), allow_nan=False)
+        if hashlib.sha256(payload.encode()).hexdigest() != expected:
+            raise ValueError('Trade contract digest mismatch')
+        staged = contract.with_suffix('.tmp')
+        staged.write_text(payload, encoding='utf-8')
+        staged.replace(contract)
+    else:
+        contract.unlink(missing_ok=True)
 
 
 def refresh(folder: Path, series: str, arrow: Path, output: Path
@@ -199,9 +232,15 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     if spec['state'] != 'made' or series_for(folder, spec) != series:
         raise ValueError('Active predictor does not match the series')
     identity = spec['cohort_id']
+    mode = spec.get('prediction_mode', 'binary')
+    signed = mode == 'target_exposure'
+    expected = spec.get('trade_contract_digest')
+    if mode not in ('binary', 'target_exposure') or signed != bool(expected):
+        raise ValueError('Invalid prediction mode or digest')
     directory = output / series
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'latest.arrow'
+    contract = directory / 'trade_contract.json'
     marker = directory / 'cohort_id'
     pending = marker.with_suffix('.tmp')
     same = (not pending.exists() and marker.is_file() and path.is_file()
@@ -210,6 +249,12 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     dates = closed['datetime'].dt.epoch('ns')
     stamp = directory / '.serving-cache'
     source = hashlib.sha256(closed.write_ipc(None).getbuffer()).hexdigest()
+    if signed:
+        same = (same and contract.is_file()
+                and hashlib.sha256(contract.read_bytes()).hexdigest()
+                == expected)
+    else:
+        same = same and not contract.exists()
     if same and stamp.is_file():
         with path.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -217,10 +262,11 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     else:
         unchanged = False
     if not unchanged:
-        rows: list[Any] = (bind(folder, spec).predict_all(closed)
+        predictor = bind(folder, spec)
+        rows: list[Any] = (predictor.predict_all(closed)
                            if closed.height else [])
-        frame = predictions(rows, dates)
-        if not valid_frame(frame) or not frame['ts'].equals(dates):
+        frame = predictions(rows, dates, expected)
+        if not valid_frame(frame, signed) or not frame['ts'].equals(dates):
             raise ValueError('Invalid predictions for closed bars')
         tmp = path.with_suffix('.tmp')
         frame.rechunk().write_ipc(tmp, compression='uncompressed')
@@ -229,6 +275,7 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
         if not same:
             _withdraw(output, series)
             pending.write_text(identity)
+            _replace_contract(contract, predictor, expected)
         tmp.replace(path)
         if not same:
             pending.replace(marker)
@@ -237,8 +284,8 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
         cache.replace(stamp)
     return {'cohort_id': identity, 'name': folder.name,
             'path': f"{series}/latest.arrow", 'rows': closed.height,
-            'max_ts': dates.max(), 'prediction_mode': 'binary',
-            'trade_contract_digest': None}
+            'max_ts': dates.max(), 'prediction_mode': mode,
+            'trade_contract_digest': expected}
 
 
 def tick(project: Path, arrow: Path, output: Path) -> None:

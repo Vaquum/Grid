@@ -62,10 +62,15 @@ def series_for(folder: Path, spec: dict[str, Any]) -> str:
     '''
 
     series: set[str] = set()
+    signed = spec.get('prediction_mode') == 'target_exposure'
     try:
-        for directory in {d for d, _ in members(folder, spec)}:
+        rounds = members(folder, spec)
+        for directory in {d for d, _ in rounds}:
             meta = json.loads((directory / 'metadata.json').read_bytes())
             manifest = meta['yaml_reference']['sfd']['manifest']
+            policy: dict[str, Any] = manifest.get('backtest') or {}
+            if policy.get('prediction_mode') == 'target_exposure':
+                signed = True
             source = manifest['data_source']
             if source['method'] != 'limen.data.HistoricalData.get_arrow_file':
                 raise ValueError
@@ -77,6 +82,11 @@ def series_for(folder: Path, spec: dict[str, Any]) -> str:
     except (KeyError, TypeError, ValueError, OSError) as exc:
         raise ValueError('Serving requires an Arrow data source at '
                          '<series>/latest.arrow for every member.') from exc
+    if signed and len(rounds) != 1:
+        raise ValueError('Target exposure requires exactly one member')
+    if signed and (spec.get('prediction_mode') != 'target_exposure'
+                   or not spec.get('trade_contract_digest')):
+        raise ValueError('Rebuild the predictor with its trade contract')
     if len(series) != 1:
         raise ValueError('All members must use the same Arrow series.')
     return series.pop()

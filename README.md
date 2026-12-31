@@ -133,13 +133,21 @@ A write needs the page's own token, from the page's own origin; on a
 project the server answers only requests that name it by its address or
 as `localhost`.
 
-### Serve binary predictions
+### Serve predictions
 
 In Cohort, select **Activate** beside a made predictor. The button names
 the predictor it will replace when its series already has one. Agents use
 `grid_predictor_activate` with `name` and a unique `requestId`. Check
 `grid_status` for the selection or the reason a predictor cannot serve.
 Every member must use the same `<series>/latest.arrow` source.
+
+For target exposure, make a predictor from exactly one round. Grid
+serves its sensor directly and rejects mixed or multi-member signed
+selections. The series file keeps fractional targets, including negative
+values. The scheduler publishes the sensor's `trade_contract.json` before
+listing its digest and `prediction_mode` in `serving_manifest.json`.
+Use that digest in the Nexus strategy declaration. Switching back to a
+binary cohort removes the signed contract and clears its digest.
 
 Run one scheduler in Limen's Python from Grid's root. Use a trusted
 project, a read-only bar store and a separate output folder. Never run

@@ -722,6 +722,28 @@ class TestAgent(unittest.TestCase):
             **args, "name": "changed"})
         self.assertEqual(conflict["error"]["code"], "REQUEST_CONFLICT")
 
+    def test_refuse_signed_aggregation(self) -> None:
+        folder = Path(self.project_root, 'cohorts', 'invalid')
+        source = {'method': 'limen.data.HistoricalData.get_arrow_file',
+                  'params': {'file_path': '/bars/hour/latest.arrow'}}
+        for label in ('a', 'b'):
+            directory = folder / 'experiments' / label
+            directory.mkdir(parents=True)
+        spec = {'state': 'made', 'cohort_id': 'invalid',
+                'rounds': [['a', 'one'], ['b', 'two']]}
+        (folder / 'cohort.json').write_text(json.dumps(spec))
+        for second in ('binary', 'target_exposure'):
+            for label, mode in (('a', 'target_exposure'), ('b', second)):
+                manifest = {'data_source': source,
+                            'backtest': {'prediction_mode': mode}}
+                metadata = {'yaml_reference': {'sfd': {'manifest': manifest}}}
+                path = folder / 'experiments' / label / 'metadata.json'
+                path.write_text(json.dumps(metadata))
+            with self.assertRaisesRegex(ValueError, 'exactly one'):
+                self.project.activate('invalid')
+            listing = self.project.cohorts()
+            self.assertIn('exactly one', listing[0]['servingReason'])
+
     def test_activation_is_exclusive_per_series(self) -> None:
         for name, source in (('one', 'hour'), ('two', 'hour'),
                              ('three', 'day'), ('bad', ''), ('wrong', 'hour')):
