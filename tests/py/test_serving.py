@@ -200,6 +200,9 @@ class TestServing(unittest.TestCase):
                 'limen.backtest.trade_contract')
             digests: list[str] = []
             replace = Path.replace
+            self.assertEqual(len(ids), 2)
+            saved: dict[str, Any] = {}
+            entry: dict[str, Any] = {}
             for pid in ids:
                 spec.write_text(json.dumps({'permutation_ids': [pid]}))
                 limen_cohort.main(str(folder))
@@ -242,6 +245,8 @@ class TestServing(unittest.TestCase):
                 rows[-1].prediction = -abs(rows[-1].prediction)
                 negative = serve.predictions(rows, frame['ts'], digest)
                 self.assertTrue(serve.valid_frame(negative, signed=True))
+                self.assertFalse(serve.valid_frame(
+                    negative, signed=True, cash_spot=True))
                 self.assertEqual(negative['prediction'][-1],
                                  rows[-1].prediction)
                 rows[-1].trade_contract_digest = 'wrong'
@@ -252,6 +257,22 @@ class TestServing(unittest.TestCase):
                 self.assertEqual(json.loads(contract.read_bytes()),
                                  sensor.trade_contract)
             self.assertEqual(len(set(digests)), 2)
+            for field, changed in (
+                ('manifest_id', 'invalid'), ('permutation_ids', ids[:1]),
+                ('cohort_id', 'invalid'), ('trade_contract_digest', 'invalid'),
+                ('prediction_mode', 'binary'),
+            ):
+                invalid = {**saved, field: changed}
+                spec.write_text(json.dumps(invalid))
+                with self.assertRaisesRegex(ValueError, 'identity'):
+                    serve.series_for(folder, invalid)
+                with self.assertLogs(serve.LOG, 'ERROR'):
+                    serve.tick(root, arrow, output)
+                self.assertFalse(json.loads(manifest.read_bytes())['series'])
+                spec.write_text(json.dumps(saved))
+                serve.tick(root, arrow, output)
+                restored = json.loads(manifest.read_bytes())['series']
+                self.assertEqual(restored['hour'], entry)
             spec.write_text(json.dumps({'permutation_ids': ids}))
             with self.assertRaisesRegex(ValueError, 'exactly one'):
                 limen_cohort.main(str(folder))

@@ -160,7 +160,8 @@ def predictions(rows: list[Any], timestamps: Any,
                'probability': pl.Float64, 'reason_code': pl.Int8}).sort('ts')
 
 
-def valid_frame(frame: Any, signed: bool = False) -> bool:
+def valid_frame(frame: Any, signed: bool = False, *,
+                cash_spot: bool = False) -> bool:
 
     '''
     Check the serving schema and prediction constraints.
@@ -168,6 +169,7 @@ def valid_frame(frame: Any, signed: bool = False) -> bool:
     Args:
         frame (Any): Published or newly scored predictions
         signed (bool): Whether to allow fractional target exposures
+        cash_spot (bool): Whether the product forbids short positions
 
     Returns:
         bool: Whether all rows can be served
@@ -178,7 +180,8 @@ def valid_frame(frame: Any, signed: bool = False) -> bool:
     ts = frame['ts']
     probability = frame['probability'].drop_nulls()
     targets = frame['prediction'].drop_nulls()
-    allowed = (targets.is_between(-1, 1) if signed
+    lower = 0 if cash_spot else -1
+    allowed = (targets.is_between(lower, 1) if signed
                else targets.is_in([0, 1]))
     return bool(ts.null_count() == 0 and ts.is_sorted()
                 and ts.n_unique() == frame.height
@@ -235,8 +238,6 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     mode = spec.get('prediction_mode', 'binary')
     signed = mode == 'target_exposure'
     expected = spec.get('trade_contract_digest')
-    if mode not in ('binary', 'target_exposure') or signed != bool(expected):
-        raise ValueError('Invalid prediction mode or digest')
     directory = output / series
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'latest.arrow'
@@ -248,7 +249,10 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
     closed = bars(arrow, series).rechunk()
     dates = closed['datetime'].dt.epoch('ns')
     stamp = directory / '.serving-cache'
-    source = hashlib.sha256(closed.write_ipc(None).getbuffer()).hexdigest()
+    inputs = hashlib.sha256(closed.write_ipc(None).getbuffer())
+    if signed:
+        inputs.update(identity.encode())
+    source = inputs.hexdigest()
     if signed:
         same = (same and contract.is_file()
                 and hashlib.sha256(contract.read_bytes()).hexdigest()
@@ -266,7 +270,12 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
         rows: list[Any] = (predictor.predict_all(closed)
                            if closed.height else [])
         frame = predictions(rows, dates, expected)
-        if not valid_frame(frame, signed) or not frame['ts'].equals(dates):
+        cash = False
+        if signed:
+            product = predictor.trade_contract['policy']['product']
+            cash = product['kind'] == 'cash_spot'
+        if not (valid_frame(frame, signed, cash_spot=cash)
+                and frame['ts'].equals(dates)):
             raise ValueError('Invalid predictions for closed bars')
         tmp = path.with_suffix('.tmp')
         frame.rechunk().write_ipc(tmp, compression='uncompressed')

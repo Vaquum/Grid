@@ -1,7 +1,7 @@
 """Make a Limen cohort predictor, in Limen's own Python (the Cohort view's
 Make predictor). Grid's server writes the cohort's folder and runs this
-script with the Python Limen is installed in; nothing of Grid is imported
-here. The serving worker also imports the sensor storage helpers.
+script with the Python Limen is installed in. The worker and server share
+the identity calculation in serving.py.
 A single target-exposure sensor bypasses binary aggregation. Its identity
 includes the manifest, permutation and trade contract digest.
 
@@ -27,7 +27,6 @@ object a line.
 
 from __future__ import annotations
 
-import hashlib
 import importlib
 import inspect
 import json
@@ -38,6 +37,11 @@ import time
 from importlib import metadata
 from pathlib import Path
 from typing import Any
+
+if __package__:
+    from .serving import signed_id
+else:
+    signed_id = importlib.import_module('serving').signed_id
 
 
 def say(**fields: Any) -> None:
@@ -121,8 +125,8 @@ def signed_identity(sensor: Any) -> tuple[str, str]:
         raise ValueError('Expected a signed trade contract')
     module = importlib.import_module('limen.backtest.trade_contract')
     digest = module.contract_digest(contract)
-    key = json.dumps([sensor.manifest_id, sensor.permutation_id, digest])
-    return 'sha256:' + hashlib.sha256(key.encode()).hexdigest(), digest
+    identity = signed_id(sensor.manifest_id, sensor.permutation_id, digest)
+    return identity, digest
 
 
 def _signed(folder: str, spec: dict[str, Any], sensors: list[Any],
