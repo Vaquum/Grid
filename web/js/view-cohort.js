@@ -470,6 +470,20 @@ function polled() {
   return !!made.error || (made.list || []).some(c => c.state === "training");
 }
 
+async function activatePredictor(A, name) {
+  try {
+    const res = await fetch(`${A.project.url}/activate`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Grid-Token": A.project.token },
+      body: JSON.stringify({ name }) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || `the server answered ${res.status}`);
+    A.toast(`${name} is active for ${out.series}.`, "good");
+    await cohorts(A);
+  } catch (err) {
+    A.toast(String(err.message || err), "crit");
+  }
+}
+
 function makeIsland(m, A, pocket, reads, ranked, members, dirOf) {
   const isl = h("section", { class: "island", "aria-labelledby": "co-make" });
   isl.append(h("header", { class: "isl-head" }, h("h2", { class: "isl-title", id: "co-make", text: "Predictor" })));
@@ -500,14 +514,21 @@ function makeIsland(m, A, pocket, reads, ranked, members, dirOf) {
       if (said.length) tip(named, () => h("div", null, h("b", { text: `How ${c.name}'s members were chosen` }), said.map(x => h("div", { class: "k", text: x }))));
       const from = h("td", { text: c.sources ? `${fmtInt(c.sources.length)} result directories` : c.source || "–" });
       if (c.sources) tip(from, () => h("div", null, h("b", { text: `${c.name}'s members come from` }), c.sources.map(x => h("div", { class: "k mono", text: x }))));
+      const serving = h("td", { text: c.servingReason || "–" });
+      if (c.series) {
+        const other = list.find(item => item.active && item.series === c.series);
+        serving.replaceChildren(c.active ? `Active for ${c.series}` :
+          h("button", { class: "btn small", type: "button", onclick: () => activatePredictor(A, c.name),
+            text: other ? `Replace ${other.name} on ${c.series}` : `Activate for ${c.series}` }));
+      }
       tb.append(h("tr", null, named, h("td", { class: "r num", text: fmtInt(c.members) }),
         from, h("td", null, h("span", { class: "tag" + (c.state === "made" ? "" : c.state === "failed" ? " crit" : " live"), text: state })),
-        id, h("td", { class: "num", text: c.madeAt ? fmtClock(c.madeAt) : "–" })));
-      if (c.state === "failed" && c.tail) tb.append(h("tr", { class: "ex-note-row" }, h("td", { colspan: "6" }, h("pre", { class: "code", text: c.tail }))));
+        id, h("td", { class: "num", text: c.madeAt ? fmtClock(c.madeAt) : "–" }), serving));
+      if (c.state === "failed" && c.tail) tb.append(h("tr", { class: "ex-note-row" }, h("td", { colspan: "7" }, h("pre", { class: "code", text: c.tail }))));
     }
     isl.append(h("div", { class: "table-wrap" }, h("table", { class: "vals co-made", "aria-label": "The project's predictors" },
       h("thead", null, h("tr", null, h("th", { text: "Predictor" }), h("th", { class: "r", text: "Members" }), h("th", { text: "From" }),
-        h("th", { text: "State" }), h("th", { text: "Cohort id" }), h("th", { text: "Made" }))), tb)));
+        h("th", { text: "State" }), h("th", { text: "Cohort id" }), h("th", { text: "Made" }), h("th", { text: "Serving" }))), tb)));
   }
   return isl;
 }

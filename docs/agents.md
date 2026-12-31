@@ -82,6 +82,7 @@ body with `operation` and `arguments`.
 | `grid_create`, `grid_save` | Create from template/text; save the exact version read |
 | `grid_start`, `grid_stop`, `grid_resume`, `grid_open` | Start, stop, resume and open project runs |
 | `grid_cohort_evaluate` | Judge recorded member rounds on the held-out half |
+| `grid_predictor_activate` | Activate one made predictor per Arrow series and replace the previous selection. Returns `series` and `name`. Check `project.cohorts` for `series` and `active`, or `servingReason` when ineligible. |
 | `grid_predictor_create` | Train and bind selected members; monitor with status |
 | `grid_receipt` | Recover a durable write outcome by `requestId` |
 

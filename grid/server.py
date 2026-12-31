@@ -65,7 +65,7 @@ PING_EVERY = 15.0
 MAX_BODY = 4 << 20     # a manifest is a few kilobytes
 CHOSEN_MAX = 64 << 10   # how a predictor's members were chosen, as JSON
 ACTIONS = ("validate", "save", "create", "start", "inspect", "stop", "resume",
-           "open", "diff", "cohort")
+           "open", "diff", "cohort", "activate")
 
 
 PageFn = Callable[[], bytes]
@@ -656,6 +656,8 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Any:
             raise ValueError("%s is text" % key)
         return v
 
+    if action == 'activate':
+        return project.activate(text('name'))
     if action == "validate":
         return project.validation(text("text"))
     if action == "save":

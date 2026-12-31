@@ -142,6 +142,9 @@ TOOLS = [
          "member and mean on the held-out half using recorded execution.",
          obj({"members": REFERENCES, "fee": {"type": "number"},
               "slip": {"type": "number"}}, ["members"])),
+    tool('grid_predictor_activate', 'Activate a made predictor, replacing '
+         'the current predictor for its Arrow series.',
+         obj({'name': TEXT, 'requestId': TEXT}, ['name', 'requestId']), True),
     tool("grid_predictor_create", "Train and bind a cohort predictor. "
          "Monitor grid_status for training, made or failed state.",
          obj({"name": TEXT, "members": REFERENCES,
@@ -434,6 +437,8 @@ class Agent:
             return self.server.cohort(query)
         if operation == "grid_receipt":
             return self.receipt(args["requestId"])
+        if operation == 'grid_predictor_activate':
+            return self.project().activate(args['name'])
         if operation == "grid_predictor_create":
             body = {**args, **self.members(args["members"])}
             return self.server.make_cohort(self.project(), body)

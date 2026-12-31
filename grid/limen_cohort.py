@@ -33,6 +33,7 @@ import pickle
 import sys
 import time
 from importlib import metadata
+from pathlib import Path
 from typing import Any
 
 
@@ -87,8 +88,11 @@ def keep(directory: str, sensor: Any, limen_version: str | None,
     pid = str(sensor.permutation_id)
     # a sensor pickles before its manifest is built (Furnace's way)
     sensor._manifest = None
-    with open(os.path.join(store, pid + ".pkl"), "wb") as f:
+    path = Path(store) / (pid + '.pkl')
+    pending = path.with_suffix('.pkl.tmp')
+    with pending.open('wb') as f:
         pickle.dump(sensor, f)
+    pending.replace(path)
     write(os.path.join(store, pid + ".json"), {
         "limen_version": limen_version,
         "sklearn_version": sklearn_version,
