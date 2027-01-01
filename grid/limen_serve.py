@@ -177,7 +177,6 @@ def _historical_errors(frame: Any, cash_spot: bool, series: str) -> Any:
         ValueError: No usable target follows the last invalid target
     '''
 
-
     target = frame['prediction']
     allowed = target.is_between(0 if cash_spot else -1, 1)
     usable = frame['reason_code'] == REASONS[None]
