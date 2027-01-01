@@ -20,6 +20,37 @@ truncate -s 199000000000 /var/lib/grid.ext4
 # Small filesystem, production-size sparse device: exercise ENOSPC cheaply.
 mkfs.ext4 -q -F -b 4096 -m 0 /var/lib/grid.ext4 16384
 mount -o loop /var/lib/grid.ext4 /srv/grid
+ln -s /tmp /srv/grid/serving
+if sh deploy/prepare-serving.sh; then
+    echo 'FAIL: accepted a serving directory outside the cap' >&2
+    exit 1
+fi
+unlink /srv/grid/serving
+sh deploy/prepare-serving.sh
+sh deploy/prepare-serving.sh
+test "$(stat -c %u:%g:%a /srv/grid/serving)" = 10001:10001:755
+test "$(stat -c %d /srv/grid/serving)" = "$(stat -c %d /srv/grid)"
+GRID_ARROW_DIR=/srv/test-bars docker compose --profile serving config \
+    --format json > /srv/grid/compose.json
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+services = json.loads(Path('/srv/grid/compose.json').read_bytes())['services']
+scheduler = services['scheduler']
+assert scheduler['restart'] == 'unless-stopped'
+assert scheduler['image'] == services['grid']['image']
+mounts = {v['target']: v for v in scheduler['volumes']}
+bars = mounts['/opt/arrow']
+assert bars['source'] == '/srv/test-bars' and bars['read_only']
+output = mounts['/opt/conduit']
+assert output['source'] == '/srv/grid/serving'
+assert not output.get('read_only')
+for volume in (bars, output):
+    assert volume['type'] == 'bind'
+    assert not volume.get('bind', {}).get('create_host_path')
+assert all(v['source'] != output['source'] for v in services['grid']['volumes'])
+PY
 sh deploy/grid-storage-check
 chmod 600 /var/lib/grid.ext4
 install -m 755 deploy/grid-storage-check /srv/grid/.test-guard
@@ -33,11 +64,11 @@ if sh deploy/grid-storage-check --cwd; then
     echo 'FAIL: uncapped working directory accepted' >&2
     exit 1
 fi
-if dd if=/dev/zero of=/srv/grid/full bs=1M count=80 2>/dev/null; then
+if dd if=/dev/zero of=/srv/grid/serving/full bs=1M count=80 2>/dev/null; then
     echo 'FAIL: writes escaped the filesystem boundary' >&2
     exit 1
 fi
-rm /srv/grid/full
+rm /srv/grid/serving/full
 truncate -s 200000000000 /var/lib/grid.ext4
 if sh deploy/grid-storage-check; then
     echo 'FAIL: oversized backing image accepted' >&2

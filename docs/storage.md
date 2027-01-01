@@ -82,3 +82,65 @@ images/cache, within the same engine.
 `tools/check_storage.sh` runs as root only on disposable Linux CI runners.
 It checks actual ENOSPC and rejects oversized images, missing mounts and
 unrelated filesystems, using a small filesystem in a sparse device.
+
+## Serving predictions
+
+The optional `serving` Compose profile runs one scheduler from the same
+image as Grid. Leave it disabled until cutover. It has no network access.
+It shares `grid_project` at `/data` to read the activation list and update
+cached sensors. Only the scheduler mounts the output for writing.
+
+| Host directory | Scheduler mount | Access |
+| --- | --- | --- |
+| `GRID_ARROW_DIR` from the host checkout's `.env` | `/opt/arrow` | Read only |
+| `/srv/grid/serving` | `/opt/conduit` | Read and write |
+
+Use the absolute path to the plain directory backing Origo's
+`tdw-control-plane_arrow` volume. Verify Origo #661 has landed and each
+selected series has a readable `<series>/latest.arrow`. Never use Docker's
+internal volume path. Compose does not create missing bind sources.
+The default source is `/srv/origo/arrow`.
+
+`deploy/provision-storage.sh` creates `/srv/grid/serving` on the verified
+Grid filesystem, outside the project volume. UID 10001 owns it, with mode
+0755. Readers need only read and traverse access. Output shares the
+199 GB filesystem inside the 200 GB cap with images, runs and logs.
+There is no separate reservation. Allow space for the published files
+and a temporary replacement of the largest series. Check usage with
+`du -sh /srv/grid/serving` and free space with `df -h /srv/grid`.
+
+### Cutover from Furnace
+
+1. Verify the bar source and the Nexus version inside Praxis. Pin and
+   deploy Nexus `9fcfadd` (0.77.1, Vaquum/Nexus#125) or a release containing
+   that fix before switching the mount. The earlier `9ef6500` pin can read
+   a new prediction under the previous contract during a cohort switch.
+   In `/srv/grid/checkout/.env`, set `GRID_ARROW_DIR=/srv/origo/arrow`.
+   Leave the profile off. The deploy workflow preserves this file.
+2. Stop Furnace's scheduler and disable its automatic restart. Confirm it
+   has stopped before enabling Grid. Keep the old output for rollback.
+3. In the same `.env`, set `COMPOSE_PROFILES=serving`. From the checkout,
+   export `DOCKER_HOST=unix:///run/grid-docker.sock` and run
+   `docker compose up -d --wait scheduler`. Run only one replica.
+4. In Cohort, choose **Activate** for one made predictor per series, or use
+   `grid_predictor_activate` with its name and a unique request ID. Confirm
+   the selection with `grid_status`. Compare every intended series, mode
+   and contract digest with `/srv/grid/serving/serving_manifest.json`.
+   Check two successive publications. An empty manifest proves only that
+   the scheduler is ticking. A failed series is omitted.
+5. In Praxis #202, replace `furnace_conduit` with the read-only bind
+   `/srv/grid/serving:/opt/conduit:ro` on the TDW host. Recreate the
+   consumers and verify Nexus reads every series under the declared
+   contract. Check for skipped ticks before retiring Furnace.
+
+The scheduler publishes every minute. Its health probe fails when the
+manifest is missing, malformed, future-dated or over 120 seconds old.
+Inspect `docker compose logs scheduler` for failed refreshes. Docker
+restarts an exited process. An unhealthy process may need an operator
+restart after the cause is fixed.
+
+To roll back, stop and remove the Grid scheduler with
+`docker compose stop scheduler` and `docker compose rm -f scheduler`
+before removing the profile from `.env`. Restore the previous Praxis
+mount and restart Furnace only for compatible strategies. Confirm fresh
+predictions before resuming trading.

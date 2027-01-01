@@ -149,12 +149,14 @@ listing its digest and `prediction_mode` in `serving_manifest.json`.
 Use that digest in the Nexus strategy declaration. Switching back to a
 binary cohort removes the signed contract and clears its digest.
 
+For production, follow the [serving cutover](docs/storage.md#serving-predictions).
+
 Run one scheduler in Limen's Python from Grid's root. Use a trusted
 project, a read-only bar store and a separate output folder. Never run
 Furnace and Grid against the same output folder at the same time.
 
 ```sh
-python -m grid.limen_serve --project /data/project --arrow /opt/arrow --output /data/serving
+python -m grid.limen_serve --project /data/project --arrow /opt/arrow --output /opt/conduit
 ```
 
 Each minute the scheduler excludes the forming bar. A change to any
