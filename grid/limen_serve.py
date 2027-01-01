@@ -161,7 +161,23 @@ def predictions(rows: list[Any], timestamps: Any,
 
 
 def _historical_errors(frame: Any, cash_spot: bool, series: str) -> Any:
-    """Isolate invalid targets only once a later usable target exists."""
+
+    '''
+    Mark invalid targets as errors only after a later usable target arrives.
+
+    Args:
+        frame (DataFrame): Signed predictions sorted by 'ts'
+        cash_spot (bool): Whether short positions are prohibited
+        series (str): Series name for diagnostics
+
+    Returns:
+        DataFrame: Predictions with invalid historical targets marked as errors
+
+    Raises:
+        ValueError: No usable target follows the last invalid target
+    '''
+
+
     target = frame['prediction']
     allowed = target.is_between(0 if cash_spot else -1, 1)
     usable = frame['reason_code'] == REASONS[None]
@@ -173,7 +189,7 @@ def _historical_errors(frame: Any, cash_spot: bool, series: str) -> Any:
     errors = times.filter(invalid)
     if last is None or last <= errors.max():
         raise ValueError(f"Invalid target for {series} at {errors.max()}")
-    LOG.warning("Marked %s invalid targets for %s as errors, latest at %s",
+    LOG.warning('Marked %s invalid targets for %s as errors, latest at %s',
                 len(errors), series, errors.max())
     return frame.with_columns(
         pl.when(invalid).then(None).otherwise(pl.col(name)).alias(name)
