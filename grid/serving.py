@@ -1,10 +1,12 @@
 """Resolve a predictor's training sources without importing Limen."""
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, cast
 
-__all__ = ['ACTIVE', 'active', 'component', 'members', 'series_for']
+__all__ = ['ACTIVE', 'active', 'component', 'members', 'series_for',
+           'signed_id']
 
 ACTIVE = 'active-cohorts.json'
 
@@ -48,6 +50,24 @@ def members(folder: Path, spec: dict[str, Any]) -> list[tuple[Path, str]]:
             for pid in spec['permutation_ids']]
 
 
+def signed_id(manifest: str, permutation: str, digest: str) -> str:
+
+    '''
+    Compute the identity of a single signed predictor.
+
+    Args:
+        manifest (str): Training manifest id
+        permutation (str): Selected round id
+        digest (str): Limen trade contract digest
+
+    Returns:
+        str: Cohort id shared by training, activation and serving
+    '''
+
+    key = json.dumps([manifest, permutation, digest])
+    return 'sha256:' + hashlib.sha256(key.encode()).hexdigest()
+
+
 def series_for(folder: Path, spec: dict[str, Any]) -> str:
 
     '''
@@ -62,10 +82,21 @@ def series_for(folder: Path, spec: dict[str, Any]) -> str:
     '''
 
     series: set[str] = set()
+    mode = spec.get('prediction_mode', 'binary')
+    signed = False
+    manifest_id = None
     try:
-        for directory in {d for d, _ in members(folder, spec)}:
+        rounds = members(folder, spec)
+        for directory in {d for d, _ in rounds}:
             meta = json.loads((directory / 'metadata.json').read_bytes())
             manifest = meta['yaml_reference']['sfd']['manifest']
+            policy: Any = manifest.get('backtest')
+            if policy is not None and not isinstance(policy, dict):
+                raise ValueError
+            settings = cast(dict[str, Any], policy or {})
+            if settings.get('prediction_mode') == 'target_exposure':
+                signed = True
+                manifest_id = meta.get('manifest_id')
             source = manifest['data_source']
             if source['method'] != 'limen.data.HistoricalData.get_arrow_file':
                 raise ValueError
@@ -77,6 +108,18 @@ def series_for(folder: Path, spec: dict[str, Any]) -> str:
     except (KeyError, TypeError, ValueError, OSError) as exc:
         raise ValueError('Serving requires an Arrow data source at '
                          '<series>/latest.arrow for every member.') from exc
+    if (signed or mode == 'target_exposure') and len(rounds) != 1:
+        raise ValueError('Target exposure requires exactly one member')
+    digest = spec.get('trade_contract_digest')
+    if signed:
+        if (mode != 'target_exposure' or not isinstance(digest, str)
+                or not digest or not isinstance(manifest_id, str)
+                or manifest_id != spec.get('manifest_id')
+                or signed_id(manifest_id, rounds[0][1], digest)
+                != spec.get('cohort_id')):
+            raise ValueError('Signed predictor identity mismatch')
+    elif mode != 'binary' or digest is not None:
+        raise ValueError('Unexpected contract for binary predictor')
     if len(series) != 1:
         raise ValueError('All members must use the same Arrow series.')
     return series.pop()

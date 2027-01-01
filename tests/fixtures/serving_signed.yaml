@@ -1,0 +1,56 @@
+schema_version: "1.0"
+metadata:
+  name: trade_outcome_direction_sizing
+  mode: development
+sfd:
+  manifest:
+    type: ml
+    data_source:
+      method: limen.data.HistoricalData.get_arrow_file
+      params:
+        file_path: "ARROW_PATH"
+    split_dates:
+      train_start: "2025-01-01"
+      train_end: "2025-02-01"
+      val_start: "2025-02-01"
+      val_end: "2025-02-08"
+      test_start: "2025-02-08"
+      test_end: "2025-02-15"
+    target:
+      name: outcome
+      class: limen.targets.TradeOutcomeTarget
+    scaler:
+      from_params: scaler_type
+    reference_architecture: limen.sfd.reference_architecture.direction_sizing
+    backtest:
+      prediction_mode: target_exposure
+      source_interval_seconds: 3600
+      product:
+        kind: linear_perpetual
+        instrument: BTCUSDT
+        base_currency: BTC
+        quote_currency: USDT
+        quantity_step: 0.000000001
+        min_notional: 0
+      max_holding_seconds: "{holding}"
+      fee_bps: 1
+      funding:
+        preset: binance_btcusdt
+        params:
+          rate: "{funding_rate}"
+  params:
+    holding: [7200, 14400]
+    funding_rate: [0.0001]
+    scaler_type: [robust]
+    direction_factory: [limen.sfd.reference_architecture.direction_sizing._direction_factory]
+    sizing_factory: [limen.sfd.reference_architecture.direction_sizing._sizing_factory]
+    direction_params: [{max_iter: 1000, C: 0.5}]
+    sizing_params: [{alpha: 1.0}]
+    min_train_samples: [2]
+    seed: [42]
+uel:
+  n_permutations: 2
+  search_strategy:
+    type: grid
+  output_format: csv
+  output_path: experiment
