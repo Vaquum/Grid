@@ -160,6 +160,29 @@ def predictions(rows: list[Any], timestamps: Any,
                'probability': pl.Float64, 'reason_code': pl.Int8}).sort('ts')
 
 
+def _historical_errors(frame: Any, cash_spot: bool, series: str) -> Any:
+    """Isolate invalid targets only once a later usable target exists."""
+    target = frame['prediction']
+    allowed = target.is_between(0 if cash_spot else -1, 1)
+    usable = frame['reason_code'] == REASONS[None]
+    invalid = usable & (~allowed).fill_null(False)
+    if not invalid.any():
+        return frame
+    times = frame['ts']
+    last = times.filter(allowed & usable).max()
+    errors = times.filter(invalid)
+    if last is None or last <= errors.max():
+        raise ValueError(f"Invalid target for {series} at {errors.max()}")
+    LOG.warning("Marked %s invalid targets for %s as errors, latest at %s",
+                len(errors), series, errors.max())
+    return frame.with_columns(
+        pl.when(invalid).then(None).otherwise(pl.col(name)).alias(name)
+        for name in ('prediction', 'probability')
+    ).with_columns(
+        pl.when(invalid).then(pl.lit(REASONS['sensor-error'], dtype=pl.Int8))
+        .otherwise(pl.col('reason_code')).alias('reason_code'))
+
+
 def valid_frame(frame: Any, signed: bool = False, *,
                 cash_spot: bool = False) -> bool:
 
@@ -274,6 +297,7 @@ def refresh(folder: Path, series: str, arrow: Path, output: Path
         if signed:
             product = predictor.trade_contract['policy']['product']
             cash = product['kind'] == 'cash_spot'
+            frame = _historical_errors(frame, cash, series)
         if not (valid_frame(frame, signed, cash_spot=cash)
                 and frame['ts'].equals(dates)):
             raise ValueError('Invalid predictions for closed bars')

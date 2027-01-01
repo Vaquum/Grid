@@ -180,6 +180,55 @@ class TestServing(unittest.TestCase):
             self.assertEqual(path.read_bytes(),
                              (root / 'rebuilt' / payload).read_bytes())
 
+    def test_signed_target_recovery(self) -> None:
+        from grid import limen_cohort
+        from grid import limen_serve as serve
+
+        pl: Any = importlib.import_module('polars')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder, ids, _ = _train(root, 'btc', 'serving_signed.yaml')
+            spec = folder / 'cohort.json'
+            spec.write_text(json.dumps({'permutation_ids': ids[:1]}))
+            limen_cohort.main(str(folder))
+            (root / 'active-cohorts.json').write_text('{"hour":"btc"}')
+            out = root / 'out'
+            manifest = out / 'serving_manifest.json'
+            sensor = serve.bind(folder, json.loads(spec.read_bytes()))
+            bars = serve.bars(root / 'arrow', 'hour')
+            rows = sensor.predict_all(bars)
+            expected = rows[-1].prediction
+            self.assertIsNotNone(expected)
+            rows[-2].prediction = 1.1
+            with (
+                patch.object(serve, 'bind', return_value=sensor),
+                patch.object(sensor, 'predict_all') as score,
+                patch.object(serve, 'bars') as source,
+            ):
+                score.return_value = rows[:-1]
+                source.return_value = bars[:-1]
+                with self.assertLogs(serve.LOG, 'ERROR'):
+                    serve.tick(root, root / 'arrow', out)
+                self.assertFalse(json.loads(manifest.read_bytes())['series'])
+                source.return_value = bars
+                score.return_value = rows
+                rows[-1].prediction = None
+                with self.assertLogs(serve.LOG, 'ERROR'):
+                    serve.tick(root, root / 'arrow', out)
+                self.assertFalse(json.loads(manifest.read_bytes())['series'])
+                rows[-1].prediction = expected
+                with self.assertLogs(serve.LOG, 'WARNING'):
+                    serve.tick(root, root / 'arrow', out)
+                entries = json.loads(manifest.read_bytes())['series']
+                self.assertIn('hour', entries)
+                frame = pl.read_ipc(out / 'hour/latest.arrow')
+                self.assertEqual(frame.row(-2)[1:], (None, None, 4))
+                self.assertEqual(frame['prediction'][-1], expected)
+                rows[-2].trade_contract_digest = 'wrong'
+                with self.assertRaisesRegex(ValueError, 'digest'):
+                    serve.predictions(rows, frame['ts'],
+                                      rows[-1].trade_contract_digest)
+
     def test_signed_switch(self) -> None:
         from grid import limen_cohort
         from grid import limen_serve as serve
