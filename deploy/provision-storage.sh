@@ -28,6 +28,7 @@ systemctl daemon-reload
 systemctl enable --now srv-grid.mount
 /usr/local/libexec/grid-storage-check
 install -d /srv/grid/tmp /srv/grid/checkout
+sh prepare-serving.sh
 systemctl enable --now grid-docker.service
 systemctl enable --now grid-logrotate.timer
 docker --host unix:///run/grid-docker.sock info --format '{{.DockerRootDir}}'

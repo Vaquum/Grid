@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 docker build -t grid-backlog-smoke .
 mkdir -p dist/image-evidence
+sh tools/check_scheduler.sh
 chmod 777 dist/image-evidence
 docker run --rm --cpus 2 --memory 4g --entrypoint python \
   -e PYTHONPATH=/app \

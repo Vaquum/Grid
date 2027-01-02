@@ -27,5 +27,45 @@ services:
       timeout: 10s
       retries: 3
       start_period: 120s
+  scheduler:
+    profiles: [serving]
+    image: grid:latest
+    depends_on:
+      grid:
+        condition: service_healthy
+    network_mode: none
+    init: true
+    entrypoint: ["python", "-m", "grid.limen_serve"]
+    command: ["--project", "/data/project", "--arrow", "/opt/arrow", "--output", "/opt/conduit"]
+    volumes:
+      - project:/data
+      - type: bind
+        source: ${GRID_ARROW_DIR:-/srv/origo/arrow}
+        target: /opt/arrow
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /srv/grid/serving
+        target: /opt/conduit
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python", "-m", "grid.serving_health", "/opt/conduit/serving_manifest.json"]
+      interval: 15s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
 volumes:
   project:
