@@ -29,7 +29,8 @@ def healthy(manifest: Path, now: datetime) -> bool:
         data = json.loads(manifest.read_bytes())
         published = datetime.fromisoformat(data['generated_at'])
         age = (now - published).total_seconds()
-        return (0 <= age <= MAX_AGE_SECONDS and data['version'] == 1
+        return (0 <= age <= MAX_AGE_SECONDS and type(data['version']) is int
+                and data['version'] == 1
                 and isinstance(data['series'], dict))
     except (OSError, KeyError, ValueError, TypeError):
         return False

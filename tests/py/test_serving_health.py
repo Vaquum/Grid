@@ -21,6 +21,10 @@ class TestServingHealth(unittest.TestCase):
             self.assertTrue(healthy(path, now + timedelta(seconds=120)))
             self.assertFalse(healthy(path, now + timedelta(seconds=121)))
             self.assertFalse(healthy(path, now - timedelta(seconds=1)))
+            for version in (True, 1.0):
+                path.write_text(json.dumps({'version': version, 'series': {},
+                                            'generated_at': now.isoformat()}))
+                self.assertFalse(healthy(path, now))
             for raw in ('{', 'null', '{}', '{"generated_at":1}',
                         '{"generated_at":"2027-01-01T00:00:00"}'):
                 path.write_text(raw)
